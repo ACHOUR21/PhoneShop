@@ -26,13 +26,16 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const stored = typeof window !== "undefined" ? localStorage.getItem("phoneshop-lang") : null;
     const sessionLang = (session?.user as { language?: string } | undefined)?.language;
-    if (stored && dictionaries[stored]) setLanguageState(stored);
-    else if (sessionLang && dictionaries[sessionLang]) setLanguageState(sessionLang);
-    else if (process.env.NEXT_PUBLIC_DEFAULT_LANGUAGE && dictionaries[process.env.NEXT_PUBLIC_DEFAULT_LANGUAGE]) {
-      setLanguageState(process.env.NEXT_PUBLIC_DEFAULT_LANGUAGE);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const target =
+      (stored && dictionaries[stored] ? stored : null) ??
+      (sessionLang && dictionaries[sessionLang] ? sessionLang : null) ??
+      (process.env.NEXT_PUBLIC_DEFAULT_LANGUAGE && dictionaries[process.env.NEXT_PUBLIC_DEFAULT_LANGUAGE]
+        ? process.env.NEXT_PUBLIC_DEFAULT_LANGUAGE
+        : null);
+    if (!target) return;
+    const timer = setTimeout(() => setLanguageState(target), 0);
+    return () => clearTimeout(timer);
+  }, [session?.user]);
 
   // Apply <html> lang + dir
   useEffect(() => {

@@ -1,5 +1,7 @@
+import bcrypt from "bcryptjs";
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
+import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -8,28 +10,58 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
-    if (id === auth.userId && req.headers.get("x-self") !== "1") {
-      // Allow self role change guard: prevent locking yourself out
-      const body0 = await req.clone().json().catch(() => ({}));
-      if (body0.role && body0.role !== "ADMIN") {
-        return fail("You cannot demote your own account", 403);
-      }
-    }
     const body = await req.json();
+
+    if (id === auth.userId && body.role && body.role !== "ADMIN") {
+      return fail("You cannot demote your own account", 403);
+    }
+
     const data: Record<string, unknown> = {};
+    const auditActions: string[] = [];
+
     if (typeof body.active === "boolean") {
-      if (id === auth.userId && body.active === false) return fail("You cannot deactivate your own account", 403);
+      if (id === auth.userId && body.active === false) {
+        return fail("You cannot deactivate your own account", 403);
+      }
       data.active = body.active;
+      auditActions.push(body.active ? "activated" : "deactivated");
     }
     if (body.role && ["ADMIN", "MANAGER", "TECHNICIAN", "CASHIER", "VIEWER"].includes(body.role)) {
       data.role = body.role;
+      auditActions.push(`role:${body.role}`);
     }
     if (body.name) data.name = String(body.name);
+
+    if (typeof body.newPassword === "string" && body.newPassword.length >= 6) {
+      data.password = await bcrypt.hash(body.newPassword, 10);
+      auditActions.push("password_reset");
+    }
+    if (body.reset2FA === true) {
+      data.twoFactorEnabled = false;
+      data.twoFactorSecret = null;
+      data.twoFactorRecoveryCodes = null;
+      auditActions.push("2fa_reset");
+    }
+
     const user = await prisma.user.update({
       where: { id },
       data,
-      select: { id: true, name: true, email: true, role: true, active: true },
+      select: { id: true, name: true, email: true, role: true, active: true, twoFactorEnabled: true },
     });
+
+    if (body.revokeSessions === true || data.active === false || data.password) {
+      await prisma.session.updateMany({ where: { userId: id, revoked: false }, data: { revoked: true } });
+      auditActions.push("sessions_revoked");
+    }
+
+    await logAudit({
+      userId: auth.userId,
+      action: "user.updated",
+      entity: "user",
+      entityId: id,
+      details: { actions: auditActions },
+    });
+
     return ok({ user });
   } catch {
     return fail("Failed to update user", 500);

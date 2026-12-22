@@ -2,6 +2,7 @@
 
 import {
   BarChart3,
+  Building2,
   FileText,
   LayoutDashboard,
   LogOut,
@@ -18,6 +19,7 @@ import {
 import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
 import { hasPermission, type Permission } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
@@ -29,6 +31,7 @@ const NAV_ITEMS: { href: string; icon: typeof LayoutDashboard; labelKey: string;
   { href: "/sales", icon: ShoppingCart, labelKey: "nav.sales", permission: "sales.view" },
   { href: "/inventory", icon: Package, labelKey: "nav.inventory", permission: "inventory.view" },
   { href: "/purchase-orders", icon: ShoppingBag, labelKey: "nav.purchaseOrders", permission: "purchasing.view" },
+  { href: "/suppliers", icon: Building2, labelKey: "nav.suppliers", permission: "purchasing.view" },
   { href: "/expenses", icon: Wallet, labelKey: "nav.expenses", permission: "expenses.view" },
   { href: "/reports", icon: BarChart3, labelKey: "nav.reports", permission: "reports.view" },
   { href: "/users", icon: Users, labelKey: "nav.users", permission: "users.manage" },
@@ -37,6 +40,7 @@ const NAV_ITEMS: { href: string; icon: typeof LayoutDashboard; labelKey: string;
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
+  const { shopName } = useShopSettings();
   const pathname = usePathname();
   const { data: session } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role ?? "VIEWER";
@@ -50,20 +54,20 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
     <>
       {/* Mobile overlay */}
       {open && (
-        <div className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={onClose} />
+        <div className="fixed inset-0 z-40 bg-black/50 lg:hidden no-print" onClick={onClose} />
       )}
       <aside
         className={cn(
-          "fixed inset-y-0 start-0 z-50 flex w-64 flex-col border-e bg-background transition-transform duration-200 lg:static lg:translate-x-0",
+          "fixed inset-y-0 start-0 z-50 flex w-64 flex-col border-e bg-background transition-transform duration-200 lg:static lg:translate-x-0 no-print",
           open ? "translate-x-0" : "-translate-x-full rtl:translate-x-full"
         )}
       >
         <div className="flex h-16 items-center justify-between border-b px-4">
-          <Link href="/dashboard" className="flex items-center gap-2" onClick={onClose}>
-            <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <Link href="/dashboard" className="flex items-center gap-2 min-w-0" onClick={onClose}>
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
               <Smartphone className="size-5" />
             </span>
-            <span className="font-bold text-lg">{t("app.name")}</span>
+            <span className="font-bold text-lg truncate">{shopName}</span>
           </Link>
           <button onClick={onClose} className="rounded-md p-1 hover:bg-accent lg:hidden cursor-pointer" aria-label="Close menu">
             <X className="size-5" />

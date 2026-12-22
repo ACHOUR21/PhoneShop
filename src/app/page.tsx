@@ -78,23 +78,25 @@ export default function LandingPage() {
           ))}
         </section>
 
-        <section className="mt-12">
-          <Card>
-            <CardContent className="pt-6">
-              <h2 className="text-center text-xl font-bold">{t("landing.demoTitle")}</h2>
-              <p className="mt-1 text-center text-sm text-muted-foreground">{t("landing.demoDesc")}</p>
-              <div className="mt-6 grid gap-3 sm:grid-cols-3">
-                {DEMO_ACCOUNTS.map((a) => (
-                  <div key={a.email} className="rounded-lg border bg-muted/40 p-4 text-sm" dir="ltr">
-                    <p className="font-mono font-semibold text-primary">{a.role}</p>
-                    <p className="mt-2 font-mono text-xs break-all">{a.email}</p>
-                    <p className="font-mono text-xs text-muted-foreground">{a.password}</p>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        </section>
+        {process.env.NEXT_PUBLIC_DEMO_MODE === "true" && (
+          <section className="mt-12">
+            <Card>
+              <CardContent className="pt-6">
+                <h2 className="text-center text-xl font-bold">{t("landing.demoTitle")}</h2>
+                <p className="mt-1 text-center text-sm text-muted-foreground">{t("landing.demoDesc")}</p>
+                <div className="mt-6 grid gap-3 sm:grid-cols-3">
+                  {DEMO_ACCOUNTS.map((a) => (
+                    <div key={a.email} className="rounded-lg border bg-muted/40 p-4 text-sm" dir="ltr">
+                      <p className="font-mono font-semibold text-primary">{a.role}</p>
+                      <p className="mt-2 font-mono text-xs break-all">{a.email}</p>
+                      <p className="font-mono text-xs text-muted-foreground">{a.password}</p>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </section>
+        )}
       </main>
 
       <footer className="border-t py-6 text-center text-sm text-muted-foreground">

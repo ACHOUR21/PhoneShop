@@ -16,11 +16,44 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   });
   if (!customer) return fail("Customer not found", 404);
 
-  const spent = customer.sales
-    .filter((s) => s.status === "COMPLETED")
-    .reduce((sum, s) => sum + s.total, 0);
+  const sales = (customer.sales ?? []) as { status: string; total: number; amountPaid: number }[];
+  const repairs = (customer.repairs ?? []) as {
+    status: string;
+    finalCost: number;
+    estimatedCost: number;
+    deposit: number;
+    paidAmount?: number;
+  }[];
 
-  return ok({ customer, stats: { repairs: customer.repairs.length, sales: customer.sales.length, spent } });
+  const salesPaid = sales
+    .filter((s) => s.status === "COMPLETED" || s.status === "PENDING")
+    .reduce((sum, s) => sum + Math.min(s.total, s.amountPaid ?? s.total), 0);
+
+  const salesDue = sales
+    .filter((s) => s.status === "COMPLETED" || s.status === "PENDING")
+    .reduce((sum, s) => sum + Math.max(0, s.total - (s.amountPaid ?? s.total)), 0);
+
+  const repairsPaid = repairs
+    .filter((r) => r.status !== "CANCELLED")
+    .reduce((sum, r) => sum + Math.max(r.paidAmount ?? 0, r.deposit ?? 0), 0);
+
+  const repairsDue = repairs
+    .filter((r) => r.status !== "CANCELLED")
+    .reduce((sum, r) => {
+      const bill = r.finalCost || r.estimatedCost || 0;
+      const paid = Math.max(r.paidAmount ?? 0, r.deposit ?? 0);
+      return sum + Math.max(0, bill - paid);
+    }, 0);
+
+  return ok({
+    customer,
+    stats: {
+      repairs: repairs.length,
+      sales: sales.length,
+      spent: salesPaid + repairsPaid,
+      balanceDue: salesDue + repairsDue,
+    },
+  });
 }
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

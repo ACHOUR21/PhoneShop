@@ -1,12 +1,11 @@
 // ============================================================
 // PhoneShop Pro - data layer (node:sqlite backed, Prisma-like API)
-// Drop-in replacement for @prisma/client where the Prisma engine
-// binaries are unreachable. Supports the query surface used by the
-// app: findUnique/findFirst/findMany/count/create/update/updateMany/
-// upsert/delete/aggregate/groupBy + select/include/nested creates.
-// Dates are stored as ISO strings, booleans as 0/1.
+// Supports transactions ($transaction), nested relation filters,
+// multi-operator range filters, idempotent schema migrations,
+// and cryptographic UUID generation.
 // ============================================================
 
+import { randomUUID } from "crypto";
 import { DatabaseSync } from "node:sqlite";
 import bcrypt from "bcryptjs";
 import { mkdirSync } from "fs";
@@ -16,15 +15,16 @@ import { dirname, isAbsolute, join } from "path";
 
 function resolveDbPath(): string {
   const url = process.env.DATABASE_URL ?? "file:./dev.db";
+  if (url === ":memory:" || url === "file::memory:") return ":memory:";
   const p = url.startsWith("file:") ? url.slice(5) : url;
-  return isAbsolute(p) ? p : join(process.cwd(), p);
+  return isAbsolute(p) ? p : join(/* turbopackIgnore: true */ process.cwd(), p);
 }
 
-const globalForDb = globalThis as unknown as { __phoneshopDb?: DatabaseSync };
+const globalForDb = globalThis as unknown as {
+  __phoneshopDb?: DatabaseSync;
+  __phoneshopDbPath?: string;
+};
 
-// Production bootstrap: if BOOTSTRAP_ADMIN_EMAIL/BOOTSTRAP_ADMIN_PASSWORD are
-// set and the database has no users yet, create the initial admin account.
-// Idempotent — a no-op once any user exists (or when the vars are unset).
 function maybeBootstrapAdmin(db: DatabaseSync) {
   const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.toLowerCase().trim();
   const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
@@ -32,7 +32,7 @@ function maybeBootstrapAdmin(db: DatabaseSync) {
   try {
     const row = db.prepare("SELECT COUNT(*) AS n FROM User").get() as { n: number };
     if (row.n > 0) return;
-    const id = "c" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const id = uid();
     const now = new Date().toISOString();
     db.prepare(
       `INSERT INTO User (id, name, email, password, role, active, language, createdAt, updatedAt)
@@ -45,17 +45,51 @@ function maybeBootstrapAdmin(db: DatabaseSync) {
 }
 
 function getDb(): DatabaseSync {
-  if (!globalForDb.__phoneshopDb) {
-    const file = resolveDbPath();
-    mkdirSync(dirname(file), { recursive: true });
+  const file = resolveDbPath();
+  if (!globalForDb.__phoneshopDb || globalForDb.__phoneshopDbPath !== file) {
+    if (globalForDb.__phoneshopDb) {
+      try {
+        globalForDb.__phoneshopDb.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    for (const k of Object.keys(columnsCache)) delete columnsCache[k];
+    if (file !== ":memory:") {
+      mkdirSync(dirname(file), { recursive: true });
+    }
     const db = new DatabaseSync(file);
-    db.exec("PRAGMA journal_mode = WAL");
+    if (file !== ":memory:") {
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = NORMAL");
+    }
     db.exec("PRAGMA foreign_keys = ON");
-    migrate(db);
-    maybeBootstrapAdmin(db);
+    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec("BEGIN");
+    try {
+      migrate(db);
+      maybeBootstrapAdmin(db);
+      db.exec("COMMIT");
+    } catch (e) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* ignore */
+      }
+      throw e;
+    }
     globalForDb.__phoneshopDb = db;
+    globalForDb.__phoneshopDbPath = file;
   }
   return globalForDb.__phoneshopDb;
+}
+
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string) {
+  const info = db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[];
+  if (!info.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE "${table}" ADD COLUMN "${column}" ${definition}`);
+    delete columnsCache[table];
+  }
 }
 
 function migrate(db: DatabaseSync) {
@@ -65,6 +99,7 @@ function migrate(db: DatabaseSync) {
       password TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'CASHIER',
       phone TEXT, avatar TEXT, active INTEGER NOT NULL DEFAULT 1,
       twoFactorEnabled INTEGER NOT NULL DEFAULT 0, twoFactorSecret TEXT,
+      twoFactorRecoveryCodes TEXT,
       language TEXT NOT NULL DEFAULT 'ar',
       createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
     );
@@ -72,6 +107,11 @@ function migrate(db: DatabaseSync) {
       id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES User(id) ON DELETE CASCADE,
       userAgent TEXT, ip TEXT, createdAt TEXT NOT NULL,
       lastActive TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS PasswordResetToken (
+      id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES User(id) ON DELETE CASCADE,
+      tokenHash TEXT UNIQUE NOT NULL, expiresAt TEXT NOT NULL,
+      usedAt TEXT, createdAt TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS Customer (
       id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT UNIQUE NOT NULL,
@@ -81,12 +121,27 @@ function migrate(db: DatabaseSync) {
     CREATE TABLE IF NOT EXISTS Repair (
       id TEXT PRIMARY KEY, ticketNumber TEXT UNIQUE NOT NULL, customerId TEXT NOT NULL REFERENCES Customer(id) ON DELETE CASCADE,
       deviceType TEXT NOT NULL DEFAULT 'phone', brand TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
-      serial TEXT, issue TEXT NOT NULL, diagnosis TEXT,
+      serial TEXT, passcode TEXT, accessories TEXT, conditionNotes TEXT,
+      issue TEXT NOT NULL, diagnosis TEXT,
       status TEXT NOT NULL DEFAULT 'RECEIVED', priority TEXT NOT NULL DEFAULT 'MEDIUM',
       assignedToId TEXT REFERENCES User(id),
       estimatedCost REAL NOT NULL DEFAULT 0, finalCost REAL NOT NULL DEFAULT 0, deposit REAL NOT NULL DEFAULT 0,
+      paidAmount REAL NOT NULL DEFAULT 0, paymentStatus TEXT NOT NULL DEFAULT 'UNPAID', paymentMethod TEXT,
+      warrantyDays INTEGER NOT NULL DEFAULT 0,
       dueDate TEXT, returnedAt TEXT, notes TEXT,
       createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairPart (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      productId TEXT REFERENCES Product(id),
+      name TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1,
+      unitCost REAL NOT NULL DEFAULT 0, unitPrice REAL NOT NULL DEFAULT 0,
+      total REAL NOT NULL DEFAULT 0, createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairPhoto (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      stage TEXT NOT NULL DEFAULT 'INTAKE', caption TEXT,
+      dataUrl TEXT NOT NULL, createdAt TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS RepairStatusHistory (
       id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
@@ -100,12 +155,36 @@ function migrate(db: DatabaseSync) {
       quantity INTEGER NOT NULL DEFAULT 0, minQuantity INTEGER NOT NULL DEFAULT 5,
       image TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS StockMovement (
+      id TEXT PRIMARY KEY, productId TEXT NOT NULL REFERENCES Product(id) ON DELETE CASCADE,
+      type TEXT NOT NULL, quantity INTEGER NOT NULL,
+      beforeQty INTEGER NOT NULL, afterQty INTEGER NOT NULL,
+      reference TEXT, reason TEXT, userId TEXT REFERENCES User(id),
+      createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS Supplier (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, phone TEXT, email TEXT,
+      address TEXT, city TEXT, notes TEXT, balance REAL NOT NULL DEFAULT 0,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS CashShift (
+      id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES User(id),
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      openingCash REAL NOT NULL DEFAULT 0, expectedCash REAL NOT NULL DEFAULT 0,
+      closingCash REAL, difference REAL,
+      totalCashSales REAL NOT NULL DEFAULT 0, totalCardSales REAL NOT NULL DEFAULT 0,
+      totalTransferSales REAL NOT NULL DEFAULT 0, totalRepairCash REAL NOT NULL DEFAULT 0,
+      totalExpenses REAL NOT NULL DEFAULT 0,
+      notes TEXT, openedAt TEXT NOT NULL, closedAt TEXT
+    );
     CREATE TABLE IF NOT EXISTS Sale (
       id TEXT PRIMARY KEY, invoiceNumber TEXT UNIQUE NOT NULL, customerId TEXT REFERENCES Customer(id),
       subtotal REAL NOT NULL DEFAULT 0, discount REAL NOT NULL DEFAULT 0, tax REAL NOT NULL DEFAULT 0,
       total REAL NOT NULL DEFAULT 0, paymentMethod TEXT NOT NULL DEFAULT 'cash',
       amountPaid REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'COMPLETED',
-      cashierId TEXT REFERENCES User(id), notes TEXT, createdAt TEXT NOT NULL
+      refundReason TEXT, refundedAt TEXT,
+      cashierId TEXT REFERENCES User(id), shiftId TEXT REFERENCES CashShift(id),
+      notes TEXT, createdAt TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS SaleItem (
       id TEXT PRIMARY KEY, saleId TEXT NOT NULL REFERENCES Sale(id) ON DELETE CASCADE,
@@ -114,7 +193,9 @@ function migrate(db: DatabaseSync) {
       unitPrice REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS PurchaseOrder (
-      id TEXT PRIMARY KEY, poNumber TEXT UNIQUE NOT NULL, supplier TEXT NOT NULL,
+      id TEXT PRIMARY KEY, poNumber TEXT UNIQUE NOT NULL,
+      supplierId TEXT REFERENCES Supplier(id),
+      supplier TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'DRAFT', expectedDate TEXT, receivedDate TEXT,
       subtotal REAL NOT NULL DEFAULT 0, notes TEXT,
       createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
@@ -124,6 +205,13 @@ function migrate(db: DatabaseSync) {
       productId TEXT REFERENCES Product(id),
       name TEXT NOT NULL, quantity INTEGER NOT NULL DEFAULT 1,
       unitCost REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS SerializedItem (
+      id TEXT PRIMARY KEY, productId TEXT NOT NULL REFERENCES Product(id) ON DELETE CASCADE,
+      imei TEXT UNIQUE NOT NULL, status TEXT NOT NULL DEFAULT 'IN_STOCK',
+      saleId TEXT REFERENCES Sale(id), purchaseOrderId TEXT REFERENCES PurchaseOrder(id),
+      warrantyUntil TEXT, notes TEXT,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS Expense (
       id TEXT PRIMARY KEY, title TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general',
@@ -135,12 +223,45 @@ function migrate(db: DatabaseSync) {
       title TEXT NOT NULL, message TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'info',
       read INTEGER NOT NULL DEFAULT 0, link TEXT, createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS NotificationRead (
+      id TEXT PRIMARY KEY,
+      notificationId TEXT NOT NULL REFERENCES Notification(id) ON DELETE CASCADE,
+      userId TEXT NOT NULL REFERENCES User(id) ON DELETE CASCADE,
+      readAt TEXT NOT NULL,
+      UNIQUE(notificationId, userId)
+    );
+    CREATE TABLE IF NOT EXISTS AuditLog (
+      id TEXT PRIMARY KEY, userId TEXT REFERENCES User(id),
+      action TEXT NOT NULL, entity TEXT NOT NULL, entityId TEXT,
+      details TEXT, ip TEXT, createdAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
+    CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
     CREATE INDEX IF NOT EXISTS idx_sale_created ON Sale(createdAt);
     CREATE INDEX IF NOT EXISTS idx_notif_created ON Notification(createdAt);
+    CREATE INDEX IF NOT EXISTS idx_notif_read_user ON NotificationRead(userId);
+    CREATE INDEX IF NOT EXISTS idx_stock_mov_prod ON StockMovement(productId);
+    CREATE INDEX IF NOT EXISTS idx_serial_prod ON SerializedItem(productId);
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON AuditLog(createdAt);
+    CREATE INDEX IF NOT EXISTS idx_shift_status ON CashShift(status);
   `);
+
+  // Idempotent upgrades for existing SQLite databases created with older versions
+  ensureColumn(db, "User", "twoFactorRecoveryCodes", "TEXT");
+  ensureColumn(db, "Repair", "passcode", "TEXT");
+  ensureColumn(db, "Repair", "accessories", "TEXT");
+  ensureColumn(db, "Repair", "conditionNotes", "TEXT");
+  ensureColumn(db, "Repair", "paidAmount", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "paymentStatus", "TEXT NOT NULL DEFAULT 'UNPAID'");
+  ensureColumn(db, "Repair", "paymentMethod", "TEXT");
+  ensureColumn(db, "Repair", "warrantyDays", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "PurchaseOrder", "supplierId", "TEXT REFERENCES Supplier(id)");
+  ensureColumn(db, "Sale", "refundReason", "TEXT");
+  ensureColumn(db, "Sale", "refundedAt", "TEXT");
+  ensureColumn(db, "Sale", "shiftId", "TEXT REFERENCES CashShift(id)");
 }
 
 // ---------- model metadata ----------
@@ -153,6 +274,7 @@ interface RelationDef {
 
 interface ModelDef {
   table: string;
+  pk: string;
   dates: string[];
   bools: string[];
   relations: Record<string, RelationDef>;
@@ -161,18 +283,28 @@ interface ModelDef {
 const MODELS: Record<string, ModelDef> = {
   user: {
     table: "User",
+    pk: "id",
     dates: ["createdAt", "updatedAt"],
     bools: ["active", "twoFactorEnabled"],
     relations: {},
   },
   session: {
     table: "Session",
+    pk: "id",
     dates: ["createdAt", "lastActive"],
     bools: ["revoked"],
     relations: { user: { model: "user", fk: "userId", many: false } },
   },
+  passwordResetToken: {
+    table: "PasswordResetToken",
+    pk: "id",
+    dates: ["expiresAt", "usedAt", "createdAt"],
+    bools: [],
+    relations: { user: { model: "user", fk: "userId", many: false } },
+  },
   customer: {
     table: "Customer",
+    pk: "id",
     dates: ["createdAt", "updatedAt"],
     bools: [],
     relations: {
@@ -182,16 +314,39 @@ const MODELS: Record<string, ModelDef> = {
   },
   repair: {
     table: "Repair",
+    pk: "id",
     dates: ["dueDate", "returnedAt", "createdAt", "updatedAt"],
     bools: [],
     relations: {
       customer: { model: "customer", fk: "customerId", many: false },
       assignedTo: { model: "user", fk: "assignedToId", many: false },
       history: { model: "repairStatusHistory", fk: "repairId", many: true },
+      parts: { model: "repairPart", fk: "repairId", many: true },
+      photos: { model: "repairPhoto", fk: "repairId", many: true },
+    },
+  },
+  repairPhoto: {
+    table: "RepairPhoto",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+    },
+  },
+  repairPart: {
+    table: "RepairPart",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      product: { model: "product", fk: "productId", many: false },
     },
   },
   repairStatusHistory: {
     table: "RepairStatusHistory",
+    pk: "id",
     dates: ["createdAt"],
     bools: [],
     relations: {
@@ -201,55 +356,135 @@ const MODELS: Record<string, ModelDef> = {
   },
   product: {
     table: "Product",
+    pk: "id",
     dates: ["createdAt", "updatedAt"],
     bools: [],
-    relations: {},
+    relations: {
+      stockMovements: { model: "stockMovement", fk: "productId", many: true },
+      serializedItems: { model: "serializedItem", fk: "productId", many: true },
+    },
+  },
+  stockMovement: {
+    table: "StockMovement",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      product: { model: "product", fk: "productId", many: false },
+      user: { model: "user", fk: "userId", many: false },
+    },
+  },
+  serializedItem: {
+    table: "SerializedItem",
+    pk: "id",
+    dates: ["warrantyUntil", "createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      product: { model: "product", fk: "productId", many: false },
+      sale: { model: "sale", fk: "saleId", many: false },
+      purchaseOrder: { model: "purchaseOrder", fk: "purchaseOrderId", many: false },
+    },
   },
   sale: {
     table: "Sale",
-    dates: ["createdAt"],
+    pk: "id",
+    dates: ["createdAt", "refundedAt"],
     bools: [],
     relations: {
       customer: { model: "customer", fk: "customerId", many: false },
       cashier: { model: "user", fk: "cashierId", many: false },
+      shift: { model: "cashShift", fk: "shiftId", many: false },
       items: { model: "saleItem", fk: "saleId", many: true },
+      serializedItems: { model: "serializedItem", fk: "saleId", many: true },
     },
   },
   saleItem: {
     table: "SaleItem",
+    pk: "id",
     dates: [],
     bools: [],
-    relations: { product: { model: "product", fk: "productId", many: false } },
+    relations: {
+      sale: { model: "sale", fk: "saleId", many: false },
+      product: { model: "product", fk: "productId", many: false },
+    },
+  },
+  supplier: {
+    table: "Supplier",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      purchaseOrders: { model: "purchaseOrder", fk: "supplierId", many: true },
+    },
   },
   purchaseOrder: {
     table: "PurchaseOrder",
+    pk: "id",
     dates: ["expectedDate", "receivedDate", "createdAt", "updatedAt"],
     bools: [],
-    relations: { items: { model: "purchaseItem", fk: "poId", many: true } },
+    relations: {
+      supplierRef: { model: "supplier", fk: "supplierId", many: false },
+      items: { model: "purchaseItem", fk: "poId", many: true },
+    },
   },
   purchaseItem: {
     table: "PurchaseItem",
+    pk: "id",
     dates: [],
     bools: [],
-    relations: {},
+    relations: {
+      product: { model: "product", fk: "productId", many: false },
+    },
   },
   expense: {
     table: "Expense",
+    pk: "id",
     dates: ["date", "createdAt"],
     bools: [],
     relations: { createdBy: { model: "user", fk: "createdById", many: false } },
   },
+  cashShift: {
+    table: "CashShift",
+    pk: "id",
+    dates: ["openedAt", "closedAt"],
+    bools: [],
+    relations: {
+      user: { model: "user", fk: "userId", many: false },
+      sales: { model: "sale", fk: "shiftId", many: true },
+    },
+  },
   notification: {
     table: "Notification",
+    pk: "id",
     dates: ["createdAt"],
     bools: ["read"],
+    relations: {
+      user: { model: "user", fk: "userId", many: false },
+      reads: { model: "notificationRead", fk: "notificationId", many: true },
+    },
+  },
+  notificationRead: {
+    table: "NotificationRead",
+    pk: "id",
+    dates: ["readAt"],
+    bools: [],
+    relations: {
+      notification: { model: "notification", fk: "notificationId", many: false },
+      user: { model: "user", fk: "userId", many: false },
+    },
+  },
+  auditLog: {
+    table: "AuditLog",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
     relations: { user: { model: "user", fk: "userId", many: false } },
   },
-  setting: { table: "Setting", dates: [], bools: [], relations: {} },
+  setting: { table: "Setting", pk: "key", dates: [], bools: [], relations: {} },
 };
 
 function uid(): string {
-  return "c" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return randomUUID();
 }
 
 function toStored(model: string, key: string, value: unknown): unknown {
@@ -280,60 +515,106 @@ function fromStored(model: string, row: Record<string, unknown>): Record<string,
 
 type Where = Record<string, unknown>;
 
-function buildWhere(model: string, where: Where | undefined, params: unknown[]): string {
+const FILTER_OPS = new Set(["contains", "gte", "lte", "gt", "lt", "in", "notIn", "not"]);
+
+function buildWhere(model: string, where: Where | undefined, params: unknown[], tableAlias?: string): string {
   if (!where || Object.keys(where).length === 0) return "";
+  const def = MODELS[model];
+  const prefix = tableAlias ? `"${tableAlias}".` : `"${def.table}".`;
   const clauses: string[] = [];
 
   for (const [key, raw] of Object.entries(where)) {
+    if (raw === undefined) continue;
+
     if (key === "OR" && Array.isArray(raw)) {
-      const parts = raw.map((sub) => {
-        const sql = buildWhere(model, sub as Where, params);
-        return sql ? `(${sql})` : null;
-      }).filter(Boolean) as string[];
+      const parts = raw
+        .map((sub) => {
+          const sql = buildWhere(model, sub as Where, params, tableAlias);
+          return sql ? `(${sql})` : null;
+        })
+        .filter(Boolean) as string[];
       if (parts.length > 0) clauses.push(`(${parts.join(" OR ")})`);
       continue;
     }
     if (key === "AND" && Array.isArray(raw)) {
-      const parts = raw.map((sub) => {
-        const sql = buildWhere(model, sub as Where, params);
-        return sql ? `(${sql})` : null;
-      }).filter(Boolean) as string[];
+      const parts = raw
+        .map((sub) => {
+          const sql = buildWhere(model, sub as Where, params, tableAlias);
+          return sql ? `(${sql})` : null;
+        })
+        .filter(Boolean) as string[];
       if (parts.length > 0) clauses.push(`(${parts.join(" AND ")})`);
       continue;
     }
+
+    // Nested relation filter: e.g. { customer: { name: { contains: "Ali" } } }
+    const rel = def.relations[key];
+    if (rel && raw !== null && typeof raw === "object" && !Array.isArray(raw) && !(raw instanceof Date)) {
+      const target = MODELS[rel.model];
+      const subSql = buildWhere(rel.model, raw as Where, params);
+      if (subSql) {
+        if (rel.many) {
+          clauses.push(
+            `EXISTS (SELECT 1 FROM "${target.table}" WHERE "${target.table}"."${rel.fk}" = ${prefix}"${def.pk}" AND (${subSql}))`
+          );
+        } else {
+          clauses.push(
+            `EXISTS (SELECT 1 FROM "${target.table}" WHERE "${target.table}"."${target.pk}" = ${prefix}"${rel.fk}" AND (${subSql}))`
+          );
+        }
+      }
+      continue;
+    }
+
     const value = raw as Record<string, unknown> | unknown;
     if (value !== null && typeof value === "object" && !(value instanceof Date) && !Array.isArray(value)) {
-      if ("contains" in value) {
-        clauses.push(`"${key}" LIKE ?`);
-        params.push(`%${String(value.contains)}%`);
-      } else if ("gte" in value) {
-        clauses.push(`"${key}" >= ?`);
-        params.push(toStored(model, key, value.gte));
-      } else if ("lte" in value) {
-        clauses.push(`"${key}" <= ?`);
-        params.push(toStored(model, key, value.lte));
-      } else if ("notIn" in value) {
-        const list = (value.notIn as unknown[]).map((v) => toStored(model, key, v));
-        if (list.length === 0) clauses.push("1=1");
-        else {
-          clauses.push(`"${key}" NOT IN (${list.map(() => "?").join(",")})`);
-          params.push(...list);
+      const obj = value as Record<string, unknown>;
+      const opClauses: string[] = [];
+      for (const op of Object.keys(obj)) {
+        if (!FILTER_OPS.has(op)) continue;
+        if (op === "contains") {
+          opClauses.push(`LOWER(${prefix}"${key}") LIKE LOWER(?)`);
+          params.push(`%${String(obj.contains)}%`);
+        } else if (op === "gte") {
+          opClauses.push(`${prefix}"${key}" >= ?`);
+          params.push(toStored(model, key, obj.gte));
+        } else if (op === "lte") {
+          opClauses.push(`${prefix}"${key}" <= ?`);
+          params.push(toStored(model, key, obj.lte));
+        } else if (op === "gt") {
+          opClauses.push(`${prefix}"${key}" > ?`);
+          params.push(toStored(model, key, obj.gt));
+        } else if (op === "lt") {
+          opClauses.push(`${prefix}"${key}" < ?`);
+          params.push(toStored(model, key, obj.lt));
+        } else if (op === "notIn") {
+          const list = (obj.notIn as unknown[]).map((v) => toStored(model, key, v));
+          if (list.length === 0) opClauses.push("1=1");
+          else {
+            opClauses.push(`${prefix}"${key}" NOT IN (${list.map(() => "?").join(",")})`);
+            params.push(...list);
+          }
+        } else if (op === "in") {
+          const list = (obj.in as unknown[]).map((v) => toStored(model, key, v));
+          if (list.length === 0) opClauses.push("1=0");
+          else {
+            opClauses.push(`${prefix}"${key}" IN (${list.map(() => "?").join(",")})`);
+            params.push(...list);
+          }
+        } else if (op === "not") {
+          if (obj.not === null) {
+            opClauses.push(`${prefix}"${key}" IS NOT NULL`);
+          } else {
+            opClauses.push(`${prefix}"${key}" != ?`);
+            params.push(toStored(model, key, obj.not));
+          }
         }
-      } else if ("in" in value) {
-        const list = (value.in as unknown[]).map((v) => toStored(model, key, v));
-        if (list.length === 0) clauses.push("1=0");
-        else {
-          clauses.push(`"${key}" IN (${list.map(() => "?").join(",")})`);
-          params.push(...list);
-        }
-      } else if ("not" in value) {
-        clauses.push(`"${key}" != ?`);
-        params.push(toStored(model, key, value.not));
       }
+      if (opClauses.length > 0) clauses.push(`(${opClauses.join(" AND ")})`);
     } else if (value === null) {
-      clauses.push(`"${key}" IS NULL`);
+      clauses.push(`${prefix}"${key}" IS NULL`);
     } else {
-      clauses.push(`"${key}" = ?`);
+      clauses.push(`${prefix}"${key}" = ?`);
       params.push(toStored(model, key, value));
     }
   }
@@ -365,10 +646,8 @@ function applySelect(model: string, row: Record<string, unknown>, select?: Recor
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(select)) {
     if (v && key in row) out[key] = row[key];
-    // relation entries inside select are attached later via attachRelations
   }
-  // Always retain id + FK columns so relation joins keep working
-  if ("id" in row) out.id = row.id;
+  if (def.pk in row) out[def.pk] = row[def.pk];
   for (const rel of Object.values(def.relations)) {
     if (rel.fk in row) out[rel.fk] = row[rel.fk];
   }
@@ -383,13 +662,11 @@ function attachRelations(
 ): Record<string, unknown> {
   const def = MODELS[model];
   const wanted: Record<string, unknown> = { ...(include ?? {}) };
-  // relations can also be requested inside select: { history: { select: ... } }
   if (select) {
     for (const [key, v] of Object.entries(select)) {
       if (v && typeof v === "object" && def.relations[key]) wanted[key] = v;
     }
   }
-  // _count special case
   if (include && "_count" in include) {
     const spec = include._count as { select?: Record<string, boolean> };
     const counts: Record<string, number> = {};
@@ -397,7 +674,7 @@ function attachRelations(
     for (const rel of rels) {
       const r = def.relations[rel];
       if (r?.many) {
-        counts[rel] = countRows(r.model, { [r.fk]: row.id } as Where);
+        counts[rel] = countRows(r.model, { [r.fk]: row[def.pk] } as Where);
       }
     }
     row._count = counts;
@@ -411,11 +688,19 @@ function attachRelations(
     if (rel.many) {
       row[relName] = findManyRows(rel.model, {
         ...args,
-        where: { ...(args.where ?? {}), [rel.fk]: row.id },
+        where: { ...(args.where ?? {}), [rel.fk]: row[def.pk] },
       });
     } else {
       const fkVal = row[rel.fk];
-      row[relName] = fkVal == null ? null : findOneRow(rel.model, { where: { id: fkVal } as Where, select: args.select as Record<string, unknown> | undefined, include: args.include as Record<string, unknown> | undefined });
+      const targetDef = MODELS[rel.model];
+      row[relName] =
+        fkVal == null
+          ? null
+          : findOneRow(rel.model, {
+              where: { [targetDef.pk]: fkVal } as Where,
+              select: args.select as Record<string, unknown> | undefined,
+              include: args.include as Record<string, unknown> | undefined,
+            });
     }
   }
   return row;
@@ -463,33 +748,31 @@ function insertRow(model: string, data: Record<string, unknown>): Record<string,
   const def = MODELS[model];
   const now = new Date().toISOString();
   const row: Record<string, unknown> = { ...data };
-  if (!row.id) row.id = uid();
-  if ("createdAt" in row === false && hasColumn(def.table, "createdAt")) {
-    // set timestamps for tables that have them
-  }
-  // Apply timestamps generically
+  if (def.pk === "id" && !row.id) row.id = uid();
+
   const cols = getColumns(def.table);
   if (cols.includes("createdAt") && row.createdAt === undefined) row.createdAt = now;
   if (cols.includes("updatedAt") && row.updatedAt === undefined) row.updatedAt = now;
   if (cols.includes("lastActive") && row.lastActive === undefined) row.lastActive = now;
   if (cols.includes("date") && row.date === undefined) row.date = now;
+  if (cols.includes("openedAt") && row.openedAt === undefined) row.openedAt = now;
+  if (cols.includes("readAt") && row.readAt === undefined) row.readAt = now;
 
   const keys = Object.keys(row).filter((k) => !MODELS[model].relations[k] && row[k] !== undefined);
   const stored = keys.map((k) => toStored(model, k, row[k]));
   const sql = `INSERT INTO "${def.table}" (${keys.map((k) => `"${k}"`).join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`;
   db.prepare(sql).run(...(stored as []));
 
-  // nested one-to-many creates: { items: { create: [...] } }
   for (const [relName, rel] of Object.entries(def.relations)) {
     const nested = row[relName] as { create?: Record<string, unknown> | Record<string, unknown>[] } | undefined;
     if (nested && rel.many && nested.create) {
       const list = Array.isArray(nested.create) ? nested.create : [nested.create];
       for (const item of list) {
-        insertRow(rel.model, { ...item, [rel.fk]: row.id });
+        insertRow(rel.model, { ...item, [rel.fk]: row[def.pk] });
       }
     }
   }
-  return findOneRow(model, { where: { id: row.id } as Where })!;
+  return findOneRow(model, { where: { [def.pk]: row[def.pk] } as Where })!;
 }
 
 // PRAGMA table_info cache
@@ -502,9 +785,6 @@ function getColumns(table: string): string[] {
   }
   return columnsCache[table];
 }
-function hasColumn(table: string, col: string): boolean {
-  return getColumns(table).includes(col);
-}
 
 function updateRows(model: string, where: Where, data: Record<string, unknown>): number {
   const db = getDb();
@@ -516,7 +796,7 @@ function updateRows(model: string, where: Where, data: Record<string, unknown>):
     const sets: string[] = [];
     const params: unknown[] = [];
     for (const [key, raw] of Object.entries(data)) {
-      if (def.relations[key]) continue; // nested handled below
+      if (def.relations[key]) continue;
       if (raw !== null && typeof raw === "object" && !(raw instanceof Date)) {
         const op = raw as Record<string, number>;
         if ("increment" in op) {
@@ -538,16 +818,15 @@ function updateRows(model: string, where: Where, data: Record<string, unknown>):
       params.push(new Date().toISOString());
     }
     if (sets.length > 0) {
-      params.push(existing.id);
-      db.prepare(`UPDATE "${def.table}" SET ${sets.join(", ")} WHERE "id" = ?`).run(...(params as []));
+      params.push(existing[def.pk]);
+      db.prepare(`UPDATE "${def.table}" SET ${sets.join(", ")} WHERE "${def.pk}" = ?`).run(...(params as []));
     }
-    // nested creates on update: { history: { create: {...} } }
     for (const [relName, rel] of Object.entries(def.relations)) {
       const nested = data[relName] as { create?: Record<string, unknown> | Record<string, unknown>[] } | undefined;
       if (nested && rel.many && nested.create) {
         const list = Array.isArray(nested.create) ? nested.create : [nested.create];
         for (const item of list) {
-          insertRow(rel.model, { ...item, [rel.fk]: existing.id });
+          insertRow(rel.model, { ...item, [rel.fk]: existing[def.pk] });
         }
       }
     }
@@ -557,34 +836,37 @@ function updateRows(model: string, where: Where, data: Record<string, unknown>):
 
 // ---------- model delegate factory ----------
 
+type Row = Record<string, any>;
+
 function delegate(model: string) {
+  const def = MODELS[model];
   return {
-    findUnique: async (args: QueryArgs) => findOneRow(model, args),
-    findFirst: async (args: QueryArgs) => findOneRow(model, args),
-    findMany: async (args: QueryArgs = {}) => findManyRows(model, args),
-    count: async (args: { where?: Where } = {}) => countRows(model, args.where),
-    create: async (args: { data: Record<string, unknown>; select?: Record<string, unknown>; include?: Record<string, unknown> }) => {
+    findUnique: async (args: QueryArgs): Promise<Row | null> => findOneRow(model, args),
+    findFirst: async (args: QueryArgs): Promise<Row | null> => findOneRow(model, args),
+    findMany: async (args: QueryArgs = {}): Promise<Row[]> => findManyRows(model, args),
+    count: async (args: { where?: Where } = {}): Promise<number> => countRows(model, args.where),
+    create: async (args: { data: Record<string, unknown>; select?: Record<string, unknown>; include?: Record<string, unknown> }): Promise<Row> => {
       const created = insertRow(model, args.data);
       const selected = applySelect(model, created, args.select);
       return attachRelations(model, selected, args.select, args.include);
     },
-    update: async (args: { where: Where; data: Record<string, unknown>; select?: Record<string, unknown>; include?: Record<string, unknown> }) => {
+    update: async (args: { where: Where; data: Record<string, unknown>; select?: Record<string, unknown>; include?: Record<string, unknown> }): Promise<Row> => {
       updateRows(model, args.where, args.data);
       const row = findOneRow(model, { where: args.where });
       if (!row) throw new Error(`${model} not found`);
       const selected = applySelect(model, row, args.select);
       return attachRelations(model, selected, args.select, args.include);
     },
-    updateMany: async (args: { where?: Where; data: Record<string, unknown> }) => {
+    updateMany: async (args: { where?: Where; data: Record<string, unknown> }): Promise<{ count: number }> => {
       const count = updateRows(model, args.where ?? {}, args.data);
       return { count };
     },
-    upsert: async (args: { where: Where; update: Record<string, unknown>; create: Record<string, unknown>; select?: Record<string, unknown>; include?: Record<string, unknown> }) => {
+    upsert: async (args: { where: Where; update: Record<string, unknown>; create: Record<string, unknown>; select?: Record<string, unknown>; include?: Record<string, unknown> }): Promise<Row> => {
       const existing = findOneRow(model, { where: args.where });
       if (existing) {
         if (Object.keys(args.update).length > 0) {
-          updateRows(model, { id: existing.id } as Where, args.update);
-          const row = findOneRow(model, { where: { id: existing.id } as Where })!;
+          updateRows(model, { [def.pk]: existing[def.pk] } as Where, args.update);
+          const row = findOneRow(model, { where: { [def.pk]: existing[def.pk] } as Where })!;
           const selected = applySelect(model, row, args.select);
           return attachRelations(model, selected, args.select, args.include);
         }
@@ -595,9 +877,8 @@ function delegate(model: string) {
       const selected = applySelect(model, created, args.select);
       return attachRelations(model, selected, args.select, args.include);
     },
-    delete: async (args: { where: Where }) => {
+    delete: async (args: { where: Where }): Promise<Row> => {
       const db = getDb();
-      const def = MODELS[model];
       const existing = findOneRow(model, { where: args.where });
       if (!existing) throw new Error(`${model} not found`);
       const params: unknown[] = [];
@@ -605,50 +886,53 @@ function delegate(model: string) {
       db.prepare(`DELETE FROM "${def.table}" WHERE ${whereSql}`).run(...(params as []));
       return existing;
     },
-    deleteMany: async (args: { where?: Where } = {}) => {
+    deleteMany: async (args: { where?: Where } = {}): Promise<{ count: number }> => {
       const db = getDb();
-      const def = MODELS[model];
       const params: unknown[] = [];
       const whereSql = buildWhere(model, args.where, params);
       const sql = whereSql ? `DELETE FROM "${def.table}" WHERE ${whereSql}` : `DELETE FROM "${def.table}"`;
       const info = db.prepare(sql).run(...(params as []));
       return { count: Number(info.changes) };
     },
-    aggregate: async (args: { where?: Where; _sum?: Record<string, boolean> }) => {
+    aggregate: async (args: { where?: Where; _sum?: Record<string, boolean> }): Promise<{ _sum: Record<string, number> }> => {
       const db = getDb();
-      const def = MODELS[model];
       const params: unknown[] = [];
       const whereSql = buildWhere(model, args.where, params);
-      const out: Record<string, unknown> = {};
+      const sums: Record<string, number> = {};
       if (args._sum) {
-        const sums: Record<string, number> = {};
         for (const field of Object.keys(args._sum)) {
           let sql = `SELECT COALESCE(SUM("${field}"), 0) as v FROM "${def.table}"`;
           if (whereSql) sql += ` WHERE ${whereSql}`;
           const row = db.prepare(sql).get(...(params as [])) as { v: number };
           sums[field] = row.v;
         }
-        out._sum = sums;
       }
-      return out;
+      return { _sum: sums };
     },
-    groupBy: async (args: { by: string[]; where?: Where; _count?: Record<string, boolean> }) => {
+    groupBy: async (args: { by: string[]; where?: Where; _count?: Record<string, boolean>; _sum?: Record<string, boolean> }): Promise<Row[]> => {
       const db = getDb();
-      const def = MODELS[model];
       const params: unknown[] = [];
       const whereSql = buildWhere(model, args.where, params);
       const byList = args.by.map((b) => `"${b}"`).join(", ");
-      let sql = `SELECT ${byList}, COUNT(*) as _n FROM "${def.table}"`;
+      const sumCols = args._sum
+        ? Object.keys(args._sum).map((f) => `, COALESCE(SUM("${f}"), 0) as "_sum_${f}"`).join("")
+        : "";
+      let sql = `SELECT ${byList}, COUNT(*) as _n${sumCols} FROM "${def.table}"`;
       if (whereSql) sql += ` WHERE ${whereSql}`;
       sql += ` GROUP BY ${byList}`;
       const rows = db.prepare(sql).all(...(params as [])) as Record<string, unknown>[];
       return rows.map((r) => {
-        const out: Record<string, unknown> = {};
+        const out: Row = {};
         for (const b of args.by) out[b] = r[b];
         if (args._count) {
-          const counts: Record<string, unknown> = {};
-          for (const k of Object.keys(args._count)) counts[k] = r._n;
+          const counts: Record<string, number> = {};
+          for (const k of Object.keys(args._count)) counts[k] = Number(r._n);
           out._count = counts;
+        }
+        if (args._sum) {
+          const sums: Record<string, number> = {};
+          for (const k of Object.keys(args._sum)) sums[k] = Number(r[`_sum_${k}`] ?? 0);
+          out._sum = sums;
         }
         return out;
       });
@@ -656,20 +940,64 @@ function delegate(model: string) {
   };
 }
 
+let txDepth = 0;
+
 export const prisma = {
   user: delegate("user"),
   session: delegate("session"),
+  passwordResetToken: delegate("passwordResetToken"),
   customer: delegate("customer"),
   repair: delegate("repair"),
+  repairPart: delegate("repairPart"),
+  repairPhoto: delegate("repairPhoto"),
   repairStatusHistory: delegate("repairStatusHistory"),
   product: delegate("product"),
+  stockMovement: delegate("stockMovement"),
+  serializedItem: delegate("serializedItem"),
   sale: delegate("sale"),
   saleItem: delegate("saleItem"),
+  supplier: delegate("supplier"),
   purchaseOrder: delegate("purchaseOrder"),
   purchaseItem: delegate("purchaseItem"),
   expense: delegate("expense"),
+  cashShift: delegate("cashShift"),
   notification: delegate("notification"),
+  notificationRead: delegate("notificationRead"),
+  auditLog: delegate("auditLog"),
   setting: delegate("setting"),
+
+  async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
+    const db = getDb();
+    const savepoint = `sp_${++txDepth}`;
+    const isTop = txDepth === 1;
+    db.exec(isTop ? "BEGIN IMMEDIATE" : `SAVEPOINT ${savepoint}`);
+    try {
+      const result = await fn(prisma);
+      db.exec(isTop ? "COMMIT" : `RELEASE SAVEPOINT ${savepoint}`);
+      return result;
+    } catch (err) {
+      try {
+        db.exec(isTop ? "ROLLBACK" : `ROLLBACK TO SAVEPOINT ${savepoint}`);
+        if (!isTop) db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+      } catch {
+        /* ignore rollback failure */
+      }
+      throw err;
+    } finally {
+      txDepth -= 1;
+    }
+  },
+
+  ping(): boolean {
+    const db = getDb();
+    const row = db.prepare("SELECT 1 AS ok").get() as { ok: number };
+    return row.ok === 1;
+  },
+
+  getDbPath(): string {
+    return resolveDbPath();
+  },
+
   $disconnect: async () => {},
 };
 

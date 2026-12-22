@@ -1,6 +1,30 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
+import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+
+export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const auth = await requirePermissionApi("inventory.view");
+  if (isAuthResponse(auth)) return auth;
+
+  const { id } = await params;
+  const product = await prisma.product.findUnique({
+    where: { id },
+    include: {
+      stockMovements: {
+        include: { user: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+      },
+      serializedItems: {
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      },
+    },
+  });
+  if (!product) return fail("Product not found", 404);
+  return ok({ product });
+}
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("inventory.edit");
@@ -8,13 +32,53 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
+    const existing = await prisma.product.findUnique({ where: { id } });
+    if (!existing) return fail("Product not found", 404);
+
     const body = await req.json();
-    const allowed = ["sku", "name", "category", "brand", "description", "costPrice", "sellPrice", "quantity", "minQuantity"] as const;
+    const allowed = [
+      "sku",
+      "name",
+      "category",
+      "brand",
+      "description",
+      "costPrice",
+      "sellPrice",
+      "quantity",
+      "minQuantity",
+    ] as const;
     const data: Record<string, unknown> = {};
     for (const key of allowed) {
       if (body[key] !== undefined) data[key] = body[key];
     }
-    const product = await prisma.product.update({ where: { id }, data });
+
+    const product = await prisma.$transaction(async (tx) => {
+      const updated = await tx.product.update({ where: { id }, data });
+      if (typeof data.quantity === "number" && data.quantity !== existing.quantity) {
+        const delta = data.quantity - existing.quantity;
+        await tx.stockMovement.create({
+          data: {
+            productId: id,
+            type: "ADJUSTMENT",
+            quantity: delta,
+            beforeQty: existing.quantity,
+            afterQty: data.quantity,
+            reason: body.reason ? String(body.reason) : "Manual edit",
+            userId: auth.userId,
+          },
+        });
+      }
+      return updated;
+    });
+
+    await logAudit({
+      userId: auth.userId,
+      action: "product.updated",
+      entity: "product",
+      entityId: id,
+      details: data,
+    });
+
     return ok({ product });
   } catch {
     return fail("Failed to update product", 500);
@@ -27,7 +91,14 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
-    await prisma.product.delete({ where: { id } });
+    const deleted = await prisma.product.delete({ where: { id } });
+    await logAudit({
+      userId: auth.userId,
+      action: "product.deleted",
+      entity: "product",
+      entityId: id,
+      details: { sku: deleted.sku, name: deleted.name },
+    });
     return ok({ deleted: true });
   } catch {
     return fail("Failed to delete product (it may be used in sales)", 400);

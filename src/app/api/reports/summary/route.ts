@@ -1,0 +1,134 @@
+import { NextRequest } from "next/server";
+import { isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
+import { prisma } from "@/lib/prisma";
+
+export async function GET(req: NextRequest) {
+  const auth = await requirePermissionApi("reports.view");
+  if (isAuthResponse(auth)) return auth;
+
+  const { searchParams } = new URL(req.url);
+  const fromParam = searchParams.get("from");
+  const toParam = searchParams.get("to");
+
+  const now = new Date();
+  const fromDate = fromParam ? new Date(fromParam) : new Date(now.getTime() - 29 * 24 * 3600 * 1000);
+  fromDate.setHours(0, 0, 0, 0);
+  const toDate = toParam ? new Date(toParam) : new Date(now);
+  toDate.setHours(23, 59, 59, 999);
+
+  const [sales, repairs, expenses, shifts] = await Promise.all([
+    prisma.sale.findMany({
+      where: { createdAt: { gte: fromDate, lte: toDate }, status: { in: ["COMPLETED", "PENDING"] } },
+      include: { items: { include: { product: { select: { costPrice: true, name: true, sku: true } } } } },
+    }),
+    prisma.repair.findMany({
+      where: { createdAt: { gte: fromDate, lte: toDate }, status: { not: "CANCELLED" } },
+      include: { parts: true, assignedTo: { select: { id: true, name: true } } },
+    }),
+    prisma.expense.findMany({
+      where: { date: { gte: fromDate, lte: toDate } },
+    }),
+    prisma.cashShift.findMany({
+      where: { openedAt: { gte: fromDate, lte: toDate } },
+      include: { user: { select: { name: true } } },
+      orderBy: { openedAt: "desc" },
+      take: 20,
+    }),
+  ]);
+
+  let salesRevenue = 0;
+  let posCogs = 0;
+  const paymentBreakdown: Record<string, number> = { cash: 0, card: 0, transfer: 0 };
+  const productStats = new Map<string, { name: string; qty: number; revenue: number; profit: number }>();
+  const dailyMap = new Map<string, { day: string; sales: number; repairs: number; expenses: number }>();
+
+  const touchDay = (date: Date | string) => {
+    const key = new Date(date).toISOString().slice(0, 10);
+    if (!dailyMap.has(key)) dailyMap.set(key, { day: key.slice(5), sales: 0, repairs: 0, expenses: 0 });
+    return dailyMap.get(key)!;
+  };
+
+  for (const s of sales) {
+    const total = Number(s.total) || 0;
+    salesRevenue += total;
+    paymentBreakdown[s.paymentMethod] = (paymentBreakdown[s.paymentMethod] ?? 0) + total;
+    touchDay(s.createdAt).sales += total;
+
+    for (const it of (s.items ?? []) as { name: string; quantity: number; total: number; product?: { costPrice?: number; name?: string } | null }[]) {
+      const qty = Number(it.quantity) || 0;
+      const cost = (Number(it.product?.costPrice) || 0) * qty;
+      const rev = Number(it.total) || 0;
+      posCogs += cost;
+      const key = it.product?.name ?? it.name;
+      const cur = productStats.get(key) ?? { name: key, qty: 0, revenue: 0, profit: 0 };
+      cur.qty += qty;
+      cur.revenue += rev;
+      cur.profit += rev - cost;
+      productStats.set(key, cur);
+    }
+  }
+
+  let repairRevenue = 0;
+  let partsCogs = 0;
+  const techMap = new Map<string, { name: string; total: number; completed: number; revenue: number }>();
+
+  for (const r of repairs) {
+    const rev = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
+    repairRevenue += rev;
+    touchDay(r.createdAt).repairs += rev;
+    for (const p of (r.parts ?? []) as { quantity: number; unitCost: number }[]) {
+      partsCogs += (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
+    }
+    const techName = r.assignedTo?.name ?? "Unassigned";
+    const cur = techMap.get(techName) ?? { name: techName, total: 0, completed: 0, revenue: 0 };
+    cur.total += 1;
+    if (r.status === "READY" || r.status === "DELIVERED") cur.completed += 1;
+    cur.revenue += rev;
+    techMap.set(techName, cur);
+  }
+
+  let totalExpenses = 0;
+  const expensesByCategory: Record<string, number> = {};
+  for (const e of expenses) {
+    const amt = Number(e.amount) || 0;
+    totalExpenses += amt;
+    expensesByCategory[e.category] = (expensesByCategory[e.category] ?? 0) + amt;
+    touchDay(e.date).expenses += amt;
+  }
+
+  const totalRevenue = salesRevenue + repairRevenue;
+  const cogs = posCogs + partsCogs;
+  const grossProfit = totalRevenue - cogs;
+  const netProfit = grossProfit - totalExpenses;
+
+  const dailySeries = Array.from(dailyMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, v]) => v);
+
+  const topProducts = Array.from(productStats.values())
+    .sort((a, b) => b.revenue - a.revenue)
+    .slice(0, 10);
+
+  const technicianPerformance = Array.from(techMap.values()).sort((a, b) => b.revenue - a.revenue);
+
+  return ok({
+    range: { from: fromDate.toISOString(), to: toDate.toISOString() },
+    summary: {
+      salesRevenue,
+      repairRevenue,
+      totalRevenue,
+      cogs,
+      grossProfit,
+      totalExpenses,
+      netProfit,
+      salesCount: sales.length,
+      repairsCount: repairs.length,
+    },
+    dailySeries,
+    paymentBreakdown: Object.entries(paymentBreakdown).map(([method, amount]) => ({ method, amount })),
+    expensesByCategory: Object.entries(expensesByCategory).map(([category, amount]) => ({ category, amount })),
+    topProducts,
+    technicianPerformance,
+    shifts,
+  });
+}

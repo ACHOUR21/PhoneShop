@@ -72,8 +72,8 @@ export function broadcast(input: Omit<SSEPayload, "timestamp"> & { timestamp?: s
   const chunk = formatSSE(payload);
   let delivered = 0;
   for (const client of clients.values()) {
-    // Targeted event: only matching user (clients without userId still get global events)
-    if (payload.userId && client.userId && client.userId !== payload.userId) continue;
+    // Targeted event: ONLY deliver to clients matching that exact userId
+    if (payload.userId && client.userId !== payload.userId) continue;
     try {
       client.send(chunk);
       delivered += 1;

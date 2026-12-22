@@ -1,6 +1,6 @@
 // ============================================================
-// PhoneShop Pro - Prisma schema (SQLite for zero-setup dev;
-// switch provider to `postgresql` + a postgres DATABASE_URL for prod)
+// PhoneShop Pro - Prisma schema (SQLite zero-setup default;
+// switch provider to `postgresql` + postgres DATABASE_URL for prod)
 // ============================================================
 
 generator client {
@@ -13,26 +13,32 @@ datasource db {
 }
 
 model User {
-  id               String    @id @default(cuid())
-  name             String
-  email            String    @unique
-  password         String
-  role             String    @default("CASHIER") // ADMIN | MANAGER | TECHNICIAN | CASHIER | VIEWER
-  phone            String?
-  avatar           String?
-  active           Boolean   @default(true)
-  twoFactorEnabled Boolean   @default(false)
-  twoFactorSecret  String?
-  language         String    @default("ar")
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                     String    @id @default(cuid())
+  name                   String
+  email                  String    @unique
+  password               String
+  role                   String    @default("CASHIER") // ADMIN | MANAGER | TECHNICIAN | CASHIER | VIEWER
+  phone                  String?
+  avatar                 String?
+  active                 Boolean   @default(true)
+  twoFactorEnabled       Boolean   @default(false)
+  twoFactorSecret        String?
+  twoFactorRecoveryCodes String?   // JSON array of hashed recovery codes
+  language               String    @default("ar")
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
-  assignedRepairs  Repair[]  @relation("AssignedRepairs")
-  sales            Sale[]    @relation("CashierSales")
-  expenses         Expense[] @relation("CreatedExpenses")
-  sessions         Session[]
-  notifications    Notification[]
-  statusChanges    RepairStatusHistory[] @relation("ChangedBy")
+  assignedRepairs   Repair[]              @relation("AssignedRepairs")
+  sales             Sale[]                @relation("CashierSales")
+  expenses          Expense[]             @relation("CreatedExpenses")
+  sessions          Session[]
+  resetTokens       PasswordResetToken[]
+  notifications     Notification[]
+  notificationReads NotificationRead[]
+  statusChanges     RepairStatusHistory[] @relation("ChangedBy")
+  stockMovements    StockMovement[]
+  cashShifts        CashShift[]
+  auditLogs         AuditLog[]
 }
 
 model Session {
@@ -44,6 +50,16 @@ model Session {
   createdAt  DateTime @default(now())
   lastActive DateTime @default(now())
   revoked    Boolean  @default(false)
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
 }
 
 model Customer {
@@ -62,30 +78,63 @@ model Customer {
 }
 
 model Repair {
-  id            String    @id @default(cuid())
-  ticketNumber  String    @unique
-  customerId    String
-  customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  deviceType    String    @default("phone") // phone | tablet | laptop | watch | accessory | other
-  brand         String    @default("")
-  model         String    @default("")
-  serial        String?
-  issue         String
-  diagnosis     String?
-  status        String    @default("RECEIVED") // RECEIVED|DIAGNOSED|IN_REPAIR|WAITING_PARTS|READY|DELIVERED|CANCELLED
-  priority      String    @default("MEDIUM")   // LOW|MEDIUM|HIGH|URGENT
-  assignedToId  String?
-  assignedTo    User?     @relation("AssignedRepairs", fields: [assignedToId], references: [id])
-  estimatedCost Float     @default(0)
-  finalCost     Float     @default(0)
-  deposit       Float     @default(0)
-  dueDate       DateTime?
-  returnedAt    DateTime?
-  notes         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id             String    @id @default(cuid())
+  ticketNumber   String    @unique
+  customerId     String
+  customer       Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  deviceType     String    @default("phone") // phone | tablet | laptop | watch | accessory | other
+  brand          String    @default("")
+  model          String    @default("")
+  serial         String?
+  passcode       String?
+  accessories    String?
+  conditionNotes String?
+  issue          String
+  diagnosis      String?
+  status         String    @default("RECEIVED") // RECEIVED|DIAGNOSED|IN_REPAIR|WAITING_PARTS|READY|DELIVERED|CANCELLED
+  priority       String    @default("MEDIUM")   // LOW|MEDIUM|HIGH|URGENT
+  assignedToId   String?
+  assignedTo     User?     @relation("AssignedRepairs", fields: [assignedToId], references: [id])
+  estimatedCost  Float     @default(0)
+  finalCost      Float     @default(0)
+  deposit        Float     @default(0)
+  paidAmount     Float     @default(0)
+  paymentStatus  String    @default("UNPAID")   // UNPAID | PARTIAL | PAID
+  paymentMethod  String?
+  warrantyDays   Int       @default(0)
+  dueDate        DateTime?
+  returnedAt     DateTime?
+  notes          String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  history       RepairStatusHistory[]
+  history        RepairStatusHistory[]
+  parts          RepairPart[]
+  photos         RepairPhoto[]
+}
+
+model RepairPhoto {
+  id        String   @id @default(cuid())
+  repairId  String
+  repair    Repair   @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  stage     String   @default("INTAKE") // INTAKE | AFTER
+  caption   String?
+  dataUrl   String
+  createdAt DateTime @default(now())
+}
+
+model RepairPart {
+  id        String   @id @default(cuid())
+  repairId  String
+  repair    Repair   @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  productId String?
+  product   Product? @relation(fields: [productId], references: [id])
+  name      String
+  quantity  Int      @default(1)
+  unitCost  Float    @default(0)
+  unitPrice Float    @default(0)
+  total     Float    @default(0)
+  createdAt DateTime @default(now())
 }
 
 model RepairStatusHistory {
@@ -115,8 +164,42 @@ model Product {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  saleItems     SaleItem[]
-  purchaseItems PurchaseItem[]
+  saleItems       SaleItem[]
+  purchaseItems   PurchaseItem[]
+  repairParts     RepairPart[]
+  stockMovements  StockMovement[]
+  serializedItems SerializedItem[]
+}
+
+model StockMovement {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  type      String   // SALE | REFUND | PURCHASE | REPAIR_PART | ADJUSTMENT | INITIAL
+  quantity  Int      // signed delta
+  beforeQty Int
+  afterQty  Int
+  reference String?
+  reason    String?
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+}
+
+model SerializedItem {
+  id              String         @id @default(cuid())
+  productId       String
+  product         Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  imei            String         @unique
+  status          String         @default("IN_STOCK") // IN_STOCK | SOLD | RETURNED | DEFECTIVE
+  saleId          String?
+  sale            Sale?          @relation(fields: [saleId], references: [id])
+  purchaseOrderId String?
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+  warrantyUntil   DateTime?
+  notes           String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 }
 
 model Sale {
@@ -131,12 +214,17 @@ model Sale {
   paymentMethod String    @default("cash") // cash | card | transfer
   amountPaid    Float     @default(0)
   status        String    @default("COMPLETED") // COMPLETED | PENDING | CANCELLED | REFUNDED
+  refundReason  String?
+  refundedAt    DateTime?
   cashierId     String?
   cashier       User?     @relation("CashierSales", fields: [cashierId], references: [id])
+  shiftId       String?
+  shift         CashShift? @relation(fields: [shiftId], references: [id])
   notes         String?
   createdAt     DateTime  @default(now())
 
-  items         SaleItem[]
+  items           SaleItem[]
+  serializedItems SerializedItem[]
 }
 
 model SaleItem {
@@ -151,9 +239,26 @@ model SaleItem {
   total     Float    @default(0)
 }
 
+model Supplier {
+  id        String   @id @default(cuid())
+  name      String
+  phone     String?
+  email     String?
+  address   String?
+  city      String?
+  notes     String?
+  balance   Float    @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  purchaseOrders PurchaseOrder[]
+}
+
 model PurchaseOrder {
   id           String    @id @default(cuid())
   poNumber     String    @unique
+  supplierId   String?
+  supplierRef  Supplier? @relation(fields: [supplierId], references: [id])
   supplier     String
   status       String    @default("DRAFT") // DRAFT|ORDERED|PARTIAL|RECEIVED|CANCELLED
   expectedDate DateTime?
@@ -163,33 +268,55 @@ model PurchaseOrder {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  items        PurchaseItem[]
+  items           PurchaseItem[]
+  serializedItems SerializedItem[]
 }
 
 model PurchaseItem {
-  id        String         @id @default(cuid())
+  id        String        @id @default(cuid())
   poId      String
-  po        PurchaseOrder  @relation(fields: [poId], references: [id], onDelete: Cascade)
+  po        PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
   productId String?
-  product   Product?       @relation(fields: [productId], references: [id])
+  product   Product?      @relation(fields: [productId], references: [id])
   name      String
-  quantity  Int            @default(1)
-  unitCost  Float          @default(0)
-  total     Float          @default(0)
-  received  Int            @default(0)
+  quantity  Int           @default(1)
+  unitCost  Float         @default(0)
+  total     Float         @default(0)
+  received  Int           @default(0)
 }
 
 model Expense {
-  id        String   @id @default(cuid())
-  title     String
-  category  String   @default("general") // rent|salary|utilities|supplies|marketing|maintenance|general
-  amount    Float    @default(0)
-  date      DateTime @default(now())
-  paidBy    String?
-  notes     String?
+  id          String   @id @default(cuid())
+  title       String
+  category    String   @default("general") // rent|salary|utilities|supplies|marketing|maintenance|general
+  amount      Float    @default(0)
+  date        DateTime @default(now())
+  paidBy      String?
+  notes       String?
   createdById String?
-  createdBy User?    @relation("CreatedExpenses", fields: [createdById], references: [id])
-  createdAt DateTime @default(now())
+  createdBy   User?    @relation("CreatedExpenses", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+}
+
+model CashShift {
+  id                 String    @id @default(cuid())
+  userId             String
+  user               User      @relation(fields: [userId], references: [id])
+  status             String    @default("OPEN") // OPEN | CLOSED
+  openingCash        Float     @default(0)
+  expectedCash       Float     @default(0)
+  closingCash        Float?
+  difference         Float?
+  totalCashSales     Float     @default(0)
+  totalCardSales     Float     @default(0)
+  totalTransferSales Float     @default(0)
+  totalRepairCash    Float     @default(0)
+  totalExpenses      Float     @default(0)
+  notes              String?
+  openedAt           DateTime  @default(now())
+  closedAt           DateTime?
+
+  sales Sale[]
 }
 
 model Notification {
@@ -201,6 +328,31 @@ model Notification {
   type      String   @default("info") // info | success | warning | alert | repair | sale | stock
   read      Boolean  @default(false)
   link      String?
+  createdAt DateTime @default(now())
+
+  reads NotificationRead[]
+}
+
+model NotificationRead {
+  id             String       @id @default(cuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime     @default(now())
+
+  @@unique([notificationId, userId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  details   String?
+  ip        String?
   createdAt DateTime @default(now())
 }
 

@@ -1,4 +1,4 @@
-# PhoneShop Pro - CI: install, test, build
+# PhoneShop Pro - CI: typecheck, lint, seed smoke test, unit/integration tests, build
 name: CI
 
 on:
@@ -18,6 +18,12 @@ jobs:
           cache: npm
 
       - run: npm ci --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: ESLint
+        run: npm run lint
 
       - name: Seed smoke test (node:sqlite data layer)
         run: |

@@ -1,23 +1,26 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { MonitorSmartphone, ShieldCheck, UserRound } from "lucide-react";
+import { Database, MonitorSmartphone, ShieldCheck, Store, UserRound } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { useTheme } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input, Label, Select } from "@/components/ui/input";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/misc";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { LANGUAGES } from "@/lib/constants";
 import { formatDateTime } from "@/lib/utils";
 
 export default function SettingsPage() {
   const { t, language, setLanguage } = useTranslation();
+  const canManageShop = usePermission("settings.manage");
   const { data: session, update } = useSession();
   const { theme, setTheme } = useTheme();
   const queryClient = useQueryClient();
@@ -30,19 +33,58 @@ export default function SettingsPage() {
 
   const [twoFA, setTwoFA] = useState<{ enabled: boolean } | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
+  const [disableOpen, setDisableOpen] = useState(false);
+  const [disablePassword, setDisablePassword] = useState("");
   const [qr, setQr] = useState("");
+  const [manualSecret, setManualSecret] = useState("");
   const [code, setCode] = useState("");
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
+
+  const [shopForm, setShopForm] = useState({
+    shop_name: "",
+    shop_phone: "",
+    shop_address: "",
+    shop_email: "",
+    shop_tax_id: "",
+    currency: "DZD",
+    default_tax_rate: "0",
+    ticket_prefix: "R",
+    invoice_prefix: "INV",
+    warranty_terms: "",
+    receipt_footer: "",
+    allow_public_registration: "false",
+  });
+
+  // Load current user profile (name + phone + 2FA status)
+  useEffect(() => {
+    fetch("/api/users/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.user) {
+          setName(d.user.name ?? "");
+          setPhone(d.user.phone ?? "");
+          setTwoFA({ enabled: Boolean(d.user.twoFactorEnabled) });
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Load shop settings for admin
+  useEffect(() => {
+    if (!canManageShop) return;
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.settings) setShopForm((prev) => ({ ...prev, ...d.settings }));
+      })
+      .catch(() => {});
+  }, [canManageShop]);
 
   const { data: sessionsData } = useQuery({
     queryKey: ["sessions"],
     queryFn: async () => (await fetch("/api/sessions")).json(),
     enabled: tab === "sessions",
   });
-
-  async function load2FA() {
-    const res = await fetch("/api/2fa/status");
-    if (res.ok) setTwoFA(await res.json());
-  }
 
   async function saveProfile(e: React.FormEvent) {
     e.preventDefault();
@@ -56,6 +98,20 @@ export default function SettingsPage() {
       return;
     }
     await update?.({ name });
+    toast.success(t("common.saved"));
+  }
+
+  async function saveShop(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(shopForm),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
     toast.success(t("common.saved"));
   }
 
@@ -78,12 +134,14 @@ export default function SettingsPage() {
 
   async function start2FASetup() {
     const res = await fetch("/api/2fa/setup", { method: "POST" });
+    const d = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(t("common.error"));
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
       return;
     }
-    const d = await res.json();
     setQr(d.qr);
+    setManualSecret(d.secret ?? "");
+    setRecoveryCodes([]);
     setSetupOpen(true);
   }
 
@@ -94,22 +152,35 @@ export default function SettingsPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
     });
+    const d = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(t("common.error"), { description: "Invalid code" });
+      toast.error(t("common.error"), { description: d.error ?? "Invalid code" });
       return;
     }
-    setSetupOpen(false);
     setCode("");
     setTwoFA({ enabled: true });
+    if (Array.isArray(d.recoveryCodes)) {
+      setRecoveryCodes(d.recoveryCodes);
+    } else {
+      setSetupOpen(false);
+    }
     toast.success(t("common.saved"));
   }
 
-  async function disable2FA() {
-    const res = await fetch("/api/2fa/disable", { method: "POST" });
+  async function disable2FA(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/2fa/disable", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: disablePassword }),
+    });
+    const d = await res.json().catch(() => ({}));
     if (!res.ok) {
-      toast.error(t("common.error"));
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
       return;
     }
+    setDisablePassword("");
+    setDisableOpen(false);
     setTwoFA({ enabled: false });
     toast.success(t("common.saved"));
   }
@@ -122,16 +193,41 @@ export default function SettingsPage() {
     }
   }
 
+  async function revokeOtherSessions() {
+    const res = await fetch("/api/sessions", { method: "DELETE" });
+    if (res.ok) {
+      toast.success(t("common.saved"));
+      queryClient.invalidateQueries({ queryKey: ["sessions"] });
+    }
+  }
+
+  async function downloadBackup() {
+    const res = await fetch("/api/backup");
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `phoneshop-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(t("common.success"));
+  }
+
   return (
     <div>
       <PageHeader title={t("settings.title")} />
 
-      <Tabs value={tab} onValueChange={(v) => { setTab(v); if (v === "security") load2FA(); }}>
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="profile">{t("settings.profile")}</TabsTrigger>
           <TabsTrigger value="security">{t("settings.security")}</TabsTrigger>
           <TabsTrigger value="sessions">{t("settings.sessions")}</TabsTrigger>
           <TabsTrigger value="preferences">{t("settings.preferences")}</TabsTrigger>
+          {canManageShop && <TabsTrigger value="shop">{t("settings.shop")}</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="profile">
@@ -168,7 +264,7 @@ export default function SettingsPage() {
               </CardHeader>
               <CardContent>
                 {twoFA?.enabled ? (
-                  <Button variant="destructive" onClick={disable2FA}>{t("settings.disable2FA")}</Button>
+                  <Button variant="destructive" onClick={() => setDisableOpen(true)}>{t("settings.disable2FA")}</Button>
                 ) : (
                   <Button onClick={start2FASetup}>{t("settings.enable2FA")}</Button>
                 )}
@@ -197,21 +293,29 @@ export default function SettingsPage() {
 
         <TabsContent value="sessions">
           <Card className="max-w-2xl">
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="flex items-center gap-2"><MonitorSmartphone className="size-4" />{t("settings.currentSessions")}</CardTitle>
+              <Button size="sm" variant="outline" onClick={revokeOtherSessions}>{t("settings.revokeOthers")}</Button>
             </CardHeader>
             <CardContent className="space-y-2">
-              {(sessionsData?.sessions ?? []).map((s: { id: string; userAgent?: string; ip?: string; createdAt: string; revoked: boolean }) => (
-                <div key={s.id} className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm">
-                  <div className="min-w-0">
-                    <p className="truncate font-medium" dir="ltr">{s.userAgent ?? "Unknown device"}</p>
-                    <p className="text-xs text-muted-foreground">{s.ip ?? ""} — {formatDateTime(s.createdAt)}</p>
+              {(sessionsData?.sessions ?? []).map((s: { id: string; userAgent?: string; ip?: string; createdAt: string; revoked: boolean }) => {
+                const isCurrent = s.id === sessionsData?.currentSessionId;
+                return (
+                  <div key={s.id} className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate font-medium" dir="ltr">{s.userAgent ?? "Unknown device"}</p>
+                        {isCurrent && <Badge variant="success">{t("settings.thisDevice")}</Badge>}
+                        {s.revoked && <Badge variant="secondary">{t("settings.revoked")}</Badge>}
+                      </div>
+                      <p className="text-xs text-muted-foreground">{s.ip ?? ""} — {formatDateTime(s.createdAt)}</p>
+                    </div>
+                    {!s.revoked && !isCurrent && (
+                      <Button size="sm" variant="outline" onClick={() => revokeSession(s.id)}>{t("settings.revoke")}</Button>
+                    )}
                   </div>
-                  {!s.revoked && (
-                    <Button size="sm" variant="outline" onClick={() => revokeSession(s.id)}>{t("settings.revoke")}</Button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
               {(!sessionsData?.sessions || sessionsData.sessions.length === 0) && (
                 <p className="text-sm text-muted-foreground">{t("common.noResults")}</p>
               )}
@@ -234,36 +338,153 @@ export default function SettingsPage() {
                 </Select>
               </div>
               <div className="space-y-1">
-                <Label>Theme</Label>
+                <Label>{t("settings.theme")}</Label>
                 <Select value={theme ?? "system"} onChange={(e) => setTheme(e.target.value)}>
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="system">System</option>
+                  <option value="light">{t("settings.themeLight")}</option>
+                  <option value="dark">{t("settings.themeDark")}</option>
+                  <option value="system">{t("settings.themeSystem")}</option>
                 </Select>
               </div>
             </CardContent>
           </Card>
         </TabsContent>
+
+        {canManageShop && (
+          <TabsContent value="shop">
+            <div className="grid gap-4 max-w-2xl">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2"><Store className="size-4" />{t("settings.shop")}</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <form onSubmit={saveShop} className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label>{t("settings.shopName")}</Label>
+                      <Input value={shopForm.shop_name} onChange={(e) => setShopForm((f) => ({ ...f, shop_name: e.target.value }))} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("common.phone")}</Label>
+                      <Input value={shopForm.shop_phone} onChange={(e) => setShopForm((f) => ({ ...f, shop_phone: e.target.value }))} dir="ltr" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("common.email")}</Label>
+                      <Input value={shopForm.shop_email} onChange={(e) => setShopForm((f) => ({ ...f, shop_email: e.target.value }))} dir="ltr" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("settings.taxId")}</Label>
+                      <Input value={shopForm.shop_tax_id} onChange={(e) => setShopForm((f) => ({ ...f, shop_tax_id: e.target.value }))} dir="ltr" placeholder="NIF / RC / AI" />
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
+                      <Label>{t("common.address")}</Label>
+                      <Input value={shopForm.shop_address} onChange={(e) => setShopForm((f) => ({ ...f, shop_address: e.target.value }))} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("settings.ticketPrefix")}</Label>
+                      <Input value={shopForm.ticket_prefix} onChange={(e) => setShopForm((f) => ({ ...f, ticket_prefix: e.target.value }))} dir="ltr" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("settings.invoicePrefix")}</Label>
+                      <Input value={shopForm.invoice_prefix} onChange={(e) => setShopForm((f) => ({ ...f, invoice_prefix: e.target.value }))} dir="ltr" />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("common.tax")} (%)</Label>
+                      <Input type="number" min="0" max="100" value={shopForm.default_tax_rate} onChange={(e) => setShopForm((f) => ({ ...f, default_tax_rate: e.target.value }))} />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("settings.publicRegister")}</Label>
+                      <Select
+                        value={shopForm.allow_public_registration}
+                        onChange={(e) => setShopForm((f) => ({ ...f, allow_public_registration: e.target.value }))}
+                      >
+                        <option value="false">{t("settings.disabled")}</option>
+                        <option value="true">{t("settings.enabled")}</option>
+                      </Select>
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
+                      <Label>{t("settings.warrantyTerms")}</Label>
+                      <Textarea value={shopForm.warranty_terms} onChange={(e) => setShopForm((f) => ({ ...f, warranty_terms: e.target.value }))} rows={2} />
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
+                      <Label>{t("settings.receiptFooter")}</Label>
+                      <Input value={shopForm.receipt_footer} onChange={(e) => setShopForm((f) => ({ ...f, receipt_footer: e.target.value }))} />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <Button type="submit">{t("common.save")}</Button>
+                    </div>
+                  </form>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2"><Database className="size-4" />{t("settings.backup")}</CardTitle>
+                  <CardDescription>{t("settings.backupDesc")}</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <Button variant="outline" onClick={downloadBackup}>
+                    <Database className="size-4" />
+                    {t("settings.downloadBackup")}
+                  </Button>
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+        )}
       </Tabs>
 
+      {/* 2FA Setup + Recovery codes dialog */}
       <Dialog open={setupOpen} onOpenChange={setSetupOpen}>
         <DialogHeader>
           <DialogTitle>{t("settings.enable2FA")}</DialogTitle>
         </DialogHeader>
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">{t("settings.scanQR")}</p>
-          {qr && <img src={qr} alt="2FA QR" className="mx-auto size-48 rounded-lg border" />}
-          <form onSubmit={confirm2FA} className="space-y-3">
-            <div className="space-y-1">
-              <Label>{t("settings.enterCode")}</Label>
-              <Input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8} dir="ltr" className="text-center font-mono text-lg tracking-widest" required />
+        {recoveryCodes.length > 0 ? (
+          <div className="space-y-3">
+            <p className="text-sm font-medium text-amber-600">{t("settings.saveRecoveryCodes")}</p>
+            <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-3 font-mono text-sm" dir="ltr">
+              {recoveryCodes.map((c) => (
+                <div key={c} className="rounded bg-background px-2 py-1 text-center">{c}</div>
+              ))}
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setSetupOpen(false)}>{t("common.cancel")}</Button>
-              <Button type="submit">{t("settings.confirm")}</Button>
+              <Button onClick={() => setSetupOpen(false)}>{t("common.close")}</Button>
             </DialogFooter>
-          </form>
-        </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">{t("settings.scanQR")}</p>
+            {qr && <img src={qr} alt="2FA QR" className="mx-auto size-48 rounded-lg border" />}
+            {manualSecret && (
+              <p className="rounded bg-muted p-2 text-center font-mono text-xs break-all" dir="ltr">{manualSecret}</p>
+            )}
+            <form onSubmit={confirm2FA} className="space-y-3">
+              <div className="space-y-1">
+                <Label>{t("settings.enterCode")}</Label>
+                <Input value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={8} dir="ltr" className="text-center font-mono text-lg tracking-widest" required />
+              </div>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setSetupOpen(false)}>{t("common.cancel")}</Button>
+                <Button type="submit">{t("settings.confirm")}</Button>
+              </DialogFooter>
+            </form>
+          </div>
+        )}
+      </Dialog>
+
+      {/* Disable 2FA password confirmation dialog */}
+      <Dialog open={disableOpen} onOpenChange={setDisableOpen}>
+        <DialogHeader>
+          <DialogTitle>{t("settings.disable2FA")}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={disable2FA} className="space-y-3">
+          <div className="space-y-1">
+            <Label>{t("settings.currentPassword")} *</Label>
+            <Input type="password" value={disablePassword} onChange={(e) => setDisablePassword(e.target.value)} required />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setDisableOpen(false)}>{t("common.cancel")}</Button>
+            <Button type="submit" variant="destructive">{t("settings.disable2FA")}</Button>
+          </DialogFooter>
+        </form>
       </Dialog>
     </div>
   );

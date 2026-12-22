@@ -54,6 +54,9 @@ export const repairSchema = z.object({
   brand: z.string().max(100).default(""),
   model: z.string().max(100).default(""),
   serial: z.string().max(100).optional(),
+  passcode: z.string().max(100).optional(),
+  accessories: z.string().max(500).optional(),
+  conditionNotes: z.string().max(1000).optional(),
   issue: z.string().min(3, "Describe the issue").max(2000),
   diagnosis: z.string().max(2000).optional(),
   status: z.enum(REPAIR_STATUSES as unknown as [string, ...string[]]).default("RECEIVED"),
@@ -62,8 +65,23 @@ export const repairSchema = z.object({
   estimatedCost: z.coerce.number().min(0).default(0),
   finalCost: z.coerce.number().min(0).default(0),
   deposit: z.coerce.number().min(0).default(0),
+  warrantyDays: z.coerce.number().int().min(0).max(3650).default(0),
   dueDate: z.string().optional().nullable(),
   notes: z.string().max(2000).optional(),
+});
+
+export const repairPartSchema = z.object({
+  productId: z.string().optional().nullable(),
+  name: z.string().min(1).max(200),
+  quantity: z.coerce.number().int().min(1).default(1),
+  unitCost: z.coerce.number().min(0).default(0),
+  unitPrice: z.coerce.number().min(0).default(0),
+});
+
+export const repairPaymentSchema = z.object({
+  amount: z.coerce.number().min(0.01, "Amount must be greater than 0"),
+  paymentMethod: z.enum(PAYMENT_METHODS as unknown as [string, ...string[]]).default("cash"),
+  note: z.string().max(500).optional(),
 });
 
 export const repairStatusSchema = z.object({
@@ -91,11 +109,31 @@ export const productSchema = z.object({
   minQuantity: z.coerce.number().int().min(0).default(5),
 });
 
+export const stockAdjustmentSchema = z.object({
+  delta: z.coerce.number().int().refine((n) => n !== 0, "Adjustment cannot be zero"),
+  reason: z.string().min(2, "Reason required").max(500),
+});
+
+export const serializedItemSchema = z.object({
+  imei: z.string().min(4, "IMEI / serial too short").max(64),
+  notes: z.string().max(500).optional(),
+});
+
+export const supplierSchema = z.object({
+  name: z.string().min(2).max(200),
+  phone: z.string().max(30).optional().or(z.literal("")),
+  email: z.string().email().optional().or(z.literal("")),
+  address: z.string().max(255).optional(),
+  city: z.string().max(100).optional(),
+  notes: z.string().max(1000).optional(),
+});
+
 export const saleItemSchema = z.object({
   productId: z.string().optional(),
   name: z.string().min(1),
   quantity: z.coerce.number().int().min(1),
   unitPrice: z.coerce.number().min(0),
+  imei: z.string().optional(),
 });
 
 export const saleSchema = z.object({
@@ -116,6 +154,7 @@ export function calculateSaleTotals(items: { quantity: number; unitPrice: number
 }
 
 export const purchaseOrderSchema = z.object({
+  supplierId: z.string().optional().nullable(),
   supplier: z.string().min(2).max(200),
   status: z.enum(PO_STATUSES as unknown as [string, ...string[]]).default("DRAFT"),
   expectedDate: z.string().optional().nullable(),
@@ -123,7 +162,7 @@ export const purchaseOrderSchema = z.object({
   items: z
     .array(
       z.object({
-        productId: z.string().optional(),
+        productId: z.string().optional().nullable(),
         name: z.string().min(1),
         quantity: z.coerce.number().int().min(1),
         unitCost: z.coerce.number().min(0),

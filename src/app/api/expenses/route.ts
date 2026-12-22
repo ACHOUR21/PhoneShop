@@ -8,14 +8,53 @@ export async function GET(req: NextRequest) {
   if (isAuthResponse(auth)) return auth;
 
   const { searchParams } = new URL(req.url);
-  const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 50));
+  const search = searchParams.get("search") ?? "";
+  const category = searchParams.get("category") ?? "";
+  const from = searchParams.get("from") ?? "";
+  const to = searchParams.get("to") ?? "";
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const expenses = await prisma.expense.findMany({
-    include: { createdBy: { select: { name: true } } },
-    orderBy: { date: "desc" },
-    take: limit,
+  const where: Record<string, unknown> = {};
+  if (category) where.category = category;
+  if (search) {
+    where.OR = [
+      { title: { contains: search } },
+      { paidBy: { contains: search } },
+      { notes: { contains: search } },
+    ];
+  }
+  if (from || to) {
+    const range: Record<string, Date> = {};
+    if (from) range.gte = new Date(from);
+    if (to) {
+      const end = new Date(to);
+      end.setHours(23, 59, 59, 999);
+      range.lte = end;
+    }
+    where.date = range;
+  }
+
+  const [total, sumAgg, expenses] = await Promise.all([
+    prisma.expense.count({ where }),
+    prisma.expense.aggregate({ where, _sum: { amount: true } }),
+    prisma.expense.findMany({
+      where,
+      include: { createdBy: { select: { name: true } } },
+      orderBy: { date: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+
+  return ok({
+    data: expenses,
+    page,
+    limit,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / limit)),
+    totalAmount: sumAgg._sum.amount ?? 0,
   });
-  return ok({ data: expenses });
 }
 
 export async function POST(req: NextRequest) {

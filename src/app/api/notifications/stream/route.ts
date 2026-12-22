@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth";
+import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { formatSSE, registerClient, removeClient } from "@/lib/sse";
 
@@ -7,7 +8,10 @@ export const runtime = "nodejs";
 
 export async function GET() {
   const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id ?? null;
+  const userId = (session?.user as { id?: string } | undefined)?.id;
+  if (!userId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
 
   const encoder = new TextEncoder();
   let clientId = "";
@@ -23,7 +27,6 @@ export async function GET() {
         }
       };
       clientId = registerClient(send, userId);
-      // Initial hello so the client knows the stream is open
       send(formatSSE({ type: "ping", timestamp: new Date().toISOString() }));
       keepalive = setInterval(() => {
         send(`: keepalive ${Date.now()}\n\n`);

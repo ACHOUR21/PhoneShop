@@ -46,3 +46,15 @@ Stage Summary:
 - Real-time notifications now use SSE (no external Socket.IO server needed)
 - Test coverage expanded from ~144 to 194 tests
 - All 10 phases complete
+---
+Task ID: v0.3-upgrade
+Agent: Antigravity
+Task: 5-Phase Comprehensive Audit & Upgrade (Security, Data Layer, Operations, Analytics, QA)
+
+Work Log:
+- Phase 1 (Security & Data Layer): Authenticated SSE stream + strict userId targeting, per-user NotificationRead, real DB-backed Session revocation & active-user checks in NextAuth, encrypted 2FA secrets (AES-256-GCM) with one-time recovery codes & password confirmation, real password reset tokens + /reset-password flow, admin-gated registration policy, rate limiting, network-first Service Worker (v4), DB ping in /api/health, atomic $transaction + nested relation filters + combined date-range filters in src/lib/prisma.ts.
+- Phase 2 (Operations & CRUD): Added Suppliers module (/suppliers + /api/suppliers), StockMovement ledger & quick stock adjustments (/api/products/[id]/adjust), IMEI serial tracking (/api/products/[id]/serials), fixed PO -> Inventory stock sync with product selector & partial receiving + weighted average cost, added Edit modals, filters, Pagination, and usePermission() RBAC UI guards across Inventory, Customers, Expenses, Repairs, POs.
+- Phase 3 (Repairs Workshop & POS): Added RepairPart inventory linkage (/api/repairs/[id]/parts), repair payments (/api/repairs/[id]/payment), intake fields (passcode, accessories, condition, warranty), QR tracking code on tickets + ?ticket= auto-lookup on /tracking, WhatsApp notifications, quick-add customer; upgraded POS with barcode/SKU scan, TVA tax, custom items, IMEI capture, printable receipts, refunds/stock restoration (/api/sales/[id]), credit settlement.
+- Phase 4 (Analytics, Cash Shifts & Settings): Added CashShift open/close Z-reports (/api/cash-shifts), fixed dashboard revenue/profit to include repairs & deduct COGS, built interactive P&L Reports dashboard (/api/reports/summary) with Recharts & date-filtered CSV exports, added DB-backed Shop Settings (/api/settings) and JSON Backup export (/api/backup), full trilingual (ar/en/fr) parity.
+- Phase 5 (Audit & QA): Added AuditLog (/api/audit-logs) + Users admin password/2FA reset, added tsc + eslint to CI, expanded Vitest coverage with security, crypto, SQLite integration, and locale parity tests.
+

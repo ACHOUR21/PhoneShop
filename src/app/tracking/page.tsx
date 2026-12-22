@@ -2,7 +2,8 @@
 
 import { PackageSearch, Smartphone } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -24,33 +25,73 @@ interface TrackResult {
   estimatedCost: number;
   finalCost: number;
   deposit: number;
+  paidAmount?: number;
+  warrantyDays?: number;
   history: { id: string; toStatus: string; createdAt: string }[];
 }
 
-export default function TrackingPage() {
+function TrackingContent() {
   const { t } = useTranslation();
-  const [ticket, setTicket] = useState("");
+  const searchParams = useSearchParams();
+  const initialTicket = searchParams.get("ticket") ?? "";
+
+  const [ticket, setTicket] = useState(initialTicket);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<TrackResult | null>(null);
+  const [shop, setShop] = useState<{ name?: string; phone?: string; address?: string } | null>(null);
   const [notFound, setNotFound] = useState(false);
 
-  async function handleTrack(e: React.FormEvent) {
-    e.preventDefault();
-    if (!ticket.trim()) return;
+  const lookup = useCallback(async (code: string) => {
+    const trimmed = code.trim();
+    if (!trimmed) return;
     setLoading(true);
     setNotFound(false);
     setResult(null);
     try {
-      const res = await fetch(`/api/tracking/${encodeURIComponent(ticket.trim())}`);
+      const res = await fetch(`/api/tracking/${encodeURIComponent(trimmed)}`);
       if (!res.ok) {
         setNotFound(true);
         return;
       }
-      setResult((await res.json()).repair);
+      const d = await res.json();
+      setResult(d.repair);
+      setShop(d.shop ?? null);
     } finally {
       setLoading(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (!initialTicket) return;
+    let active = true;
+    const trimmed = initialTicket.trim();
+    if (!trimmed) return;
+    fetch(`/api/tracking/${encodeURIComponent(trimmed)}`)
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          setNotFound(true);
+          return;
+        }
+        const d = await res.json();
+        if (!active) return;
+        setResult(d.repair);
+        setShop(d.shop ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [initialTicket]);
+
+  function handleTrack(e: React.FormEvent) {
+    e.preventDefault();
+    lookup(ticket);
   }
+
+  const paid = result ? Math.max(result.paidAmount ?? 0, result.deposit ?? 0) : 0;
+  const bill = result ? result.finalCost || result.estimatedCost : 0;
+  const balance = Math.max(0, bill - paid);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-primary/5 via-background to-background">
@@ -59,7 +100,7 @@ export default function TrackingPage() {
           <span className="flex size-9 items-center justify-center rounded-lg bg-primary text-primary-foreground">
             <Smartphone className="size-5" />
           </span>
-          <span className="font-bold">{t("app.name")}</span>
+          <span className="font-bold">{shop?.name || t("app.name")}</span>
         </Link>
         <div className="flex items-center gap-1">
           <LanguageSwitcher />
@@ -121,13 +162,19 @@ export default function TrackingPage() {
                   <p className="font-semibold">{formatDateTime(result.createdAt)}</p>
                 </div>
                 <div>
-                  <p className="text-muted-foreground">{t("repairs.estimatedCost")}</p>
-                  <p className="font-semibold">{formatCurrency(result.finalCost || result.estimatedCost)}</p>
+                  <p className="text-muted-foreground">{t("common.total")}</p>
+                  <p className="font-semibold">{formatCurrency(bill)}</p>
                 </div>
                 <div>
-                  <p className="text-muted-foreground">{t("repairs.deposit")}</p>
-                  <p className="font-semibold text-emerald-600">{formatCurrency(result.deposit)}</p>
+                  <p className="text-muted-foreground">{t("repairs.balance")}</p>
+                  <p className="font-semibold text-primary">{formatCurrency(balance)}</p>
                 </div>
+                {Number(result.warrantyDays) > 0 && (
+                  <div>
+                    <p className="text-muted-foreground">{t("repairs.warrantyDays")}</p>
+                    <p className="font-semibold">{result.warrantyDays} {t("common.days")}</p>
+                  </div>
+                )}
               </div>
               <div>
                 <p className="mb-2 text-sm font-medium">{t("repairs.timeline")}</p>
@@ -141,10 +188,25 @@ export default function TrackingPage() {
                   ))}
                 </ol>
               </div>
+              {(shop?.phone || shop?.address) && (
+                <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+                  {shop.name && <p className="font-semibold text-foreground">{shop.name}</p>}
+                  {shop.address && <p>{shop.address}</p>}
+                  {shop.phone && <p dir="ltr">{shop.phone}</p>}
+                </div>
+              )}
             </CardContent>
           </Card>
         )}
       </main>
     </div>
+  );
+}
+
+export default function TrackingPage() {
+  return (
+    <Suspense>
+      <TrackingContent />
+    </Suspense>
   );
 }

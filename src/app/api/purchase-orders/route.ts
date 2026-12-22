@@ -4,16 +4,37 @@ import { prisma } from "@/lib/prisma";
 import { generateTicketNumber } from "@/lib/utils";
 import { purchaseOrderSchema } from "@/lib/validators";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const auth = await requirePermissionApi("purchasing.view");
   if (isAuthResponse(auth)) return auth;
 
-  const orders = await prisma.purchaseOrder.findMany({
-    include: { items: true },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
-  return ok({ data: orders });
+  const { searchParams } = new URL(req.url);
+  const status = searchParams.get("status") ?? "";
+  const search = searchParams.get("search") ?? "";
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit")) || 20));
+
+  const where: Record<string, unknown> = {};
+  if (status) where.status = status;
+  if (search) {
+    where.OR = [
+      { poNumber: { contains: search } },
+      { supplier: { contains: search } },
+    ];
+  }
+
+  const [total, orders] = await Promise.all([
+    prisma.purchaseOrder.count({ where }),
+    prisma.purchaseOrder.findMany({
+      where,
+      include: { items: true, supplierRef: { select: { id: true, name: true, phone: true } } },
+      orderBy: { createdAt: "desc" },
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+  ]);
+
+  return ok({ data: orders, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) });
 }
 
 export async function POST(req: NextRequest) {
@@ -25,12 +46,13 @@ export async function POST(req: NextRequest) {
     const parsed = purchaseOrderSchema.safeParse(body);
     if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid input", 422);
 
-    const { supplier, status, expectedDate, notes, items } = parsed.data;
+    const { supplierId, supplier, status, expectedDate, notes, items } = parsed.data;
     const subtotal = items.reduce((s, i) => s + i.quantity * i.unitCost, 0);
 
     const order = await prisma.purchaseOrder.create({
       data: {
         poNumber: generateTicketNumber("PO"),
+        supplierId: supplierId || null,
         supplier,
         status,
         expectedDate: expectedDate ? new Date(expectedDate) : null,
@@ -43,6 +65,7 @@ export async function POST(req: NextRequest) {
             quantity: i.quantity,
             unitCost: i.unitCost,
             total: i.quantity * i.unitCost,
+            received: 0,
           })),
         },
       },

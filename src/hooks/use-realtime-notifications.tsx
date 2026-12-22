@@ -46,7 +46,9 @@ export function useRealtimeNotifications(enabled = true) {
 
   useEffect(() => {
     if (!enabled) return;
-    fetchList();
+    const initTimer = setTimeout(() => {
+      void fetchList();
+    }, 0);
 
     let source: EventSource | null = null;
     let stopped = false;
@@ -111,6 +113,7 @@ export function useRealtimeNotifications(enabled = true) {
 
     return () => {
       stopped = true;
+      clearTimeout(initTimer);
       source?.close();
       clearInterval(poll);
       if (retryTimer.current) clearTimeout(retryTimer.current);

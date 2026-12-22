@@ -1,23 +1,31 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, ArrowRight, MessageCircle, Pencil, Wallet, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input, Label, Textarea } from "@/components/ui/input";
 import { Skeleton, StatCard } from "@/components/ui/misc";
 import { RepairStatusBadge } from "@/components/ui/status-badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 export default function CustomerDetailPage() {
   const { t, dir } = useTranslation();
+  const canEdit = usePermission("customers.edit");
   const params = useParams();
   const id = params.id as string;
+  const queryClient = useQueryClient();
+  const [editOpen, setEditOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", city: "", notes: "" });
 
   const { data, isLoading } = useQuery({
     queryKey: ["customer", id],
@@ -33,16 +41,62 @@ export default function CustomerDetailPage() {
   if (!customer) return <p className="text-destructive">{t("errors.404")}</p>;
 
   const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
+  const cleanPhone = String(customer.phone ?? "").replace(/[^\d+]/g, "");
+  const waHref = cleanPhone ? `https://wa.me/${cleanPhone.replace(/^\+/, "").replace(/^0/, "213")}` : null;
+
+  function openEdit() {
+    setForm({
+      name: customer.name ?? "",
+      phone: customer.phone ?? "",
+      email: customer.email ?? "",
+      address: customer.address ?? "",
+      city: customer.city ?? "",
+      notes: customer.notes ?? "",
+    });
+    setEditOpen(true);
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch(`/api/customers/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(form),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    toast.success(t("common.saved"));
+    setEditOpen(false);
+    queryClient.invalidateQueries({ queryKey: ["customer", id] });
+  }
 
   return (
     <div>
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center gap-2">
         <Link href="/customers">
           <Button variant="outline" size="sm">
             <BackIcon className="size-4" />
             {t("common.back")}
           </Button>
         </Link>
+        <div className="ms-auto flex gap-2">
+          {waHref && (
+            <a href={waHref} target="_blank" rel="noreferrer">
+              <Button variant="outline" size="sm">
+                <MessageCircle className="size-4 text-emerald-600" />
+                WhatsApp
+              </Button>
+            </a>
+          )}
+          {canEdit && (
+            <Button variant="outline" size="sm" onClick={openEdit}>
+              <Pencil className="size-4" />
+              {t("common.edit")}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -61,14 +115,60 @@ export default function CustomerDetailPage() {
         </Card>
 
         <div className="lg:col-span-2 space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <StatCard title={t("customers.totalRepairs")} value={data.stats.repairs} icon={<span className="text-sm font-bold">🔧</span>} />
-            <StatCard title={t("customers.totalSpent")} value={formatCurrency(data.stats.spent)} icon={<span className="text-sm font-bold">💰</span>} />
+          <div className="grid gap-4 sm:grid-cols-3">
+            <StatCard title={t("customers.totalRepairs")} value={data.stats.repairs} icon={<Wrench className="size-4" />} />
+            <StatCard title={t("customers.totalSpent")} value={formatCurrency(data.stats.spent)} icon={<Wallet className="size-4" />} />
+            <StatCard
+              title={t("repairs.balance")}
+              value={formatCurrency(data.stats.balanceDue ?? 0)}
+              icon={<Wallet className="size-4" />}
+              trend={(data.stats.balanceDue ?? 0) > 0 ? "down" : "neutral"}
+            />
           </div>
 
           <CustomerTabs customer={customer} />
         </div>
       </div>
+
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogHeader>
+          <DialogTitle>{t("common.edit")}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={saveEdit} className="grid gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>{t("common.name")} *</Label>
+              <Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} required />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("common.phone")} *</Label>
+              <Input value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} dir="ltr" required />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>{t("common.email")}</Label>
+              <Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} dir="ltr" />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("common.city")}</Label>
+              <Input value={form.city} onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))} />
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>{t("common.address")}</Label>
+            <Input value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("common.notes")}</Label>
+            <Textarea value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} rows={2} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>{t("common.cancel")}</Button>
+            <Button type="submit">{t("common.save")}</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
     </div>
   );
 }

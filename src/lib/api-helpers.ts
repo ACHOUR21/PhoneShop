@@ -10,11 +10,14 @@ export interface AuthContext {
   email: string;
   role: string;
   name: string;
+  sessionId?: string | null;
 }
 
 export async function requireAuth(): Promise<AuthContext | NextResponse> {
   const session = await getServerSession(authOptions);
-  const user = session?.user as { id?: string; email?: string; role?: string; name?: string } | undefined;
+  const user = session?.user as
+    | { id?: string; email?: string; role?: string; name?: string; sessionId?: string | null }
+    | undefined;
   if (!user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -23,6 +26,7 @@ export async function requireAuth(): Promise<AuthContext | NextResponse> {
     email: user.email ?? "",
     role: user.role ?? "VIEWER",
     name: user.name ?? "",
+    sessionId: user.sessionId ?? null,
   };
 }
 

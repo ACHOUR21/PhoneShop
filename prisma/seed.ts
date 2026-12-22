@@ -153,25 +153,49 @@ async function main() {
   }
   console.log(`  expenses: ${expensesData.length}`);
 
-  // ---- Purchase order ----
+  // ---- Supplier + Purchase order ----
+  const existingSupplier = await prisma.supplier.findFirst({ where: { name: "Ets El Amel Distribution" } });
+  const demoSupplier =
+    existingSupplier ??
+    (await prisma.supplier.create({
+      data: {
+        name: "Ets El Amel Distribution",
+        phone: "0550998877",
+        city: "Alger",
+        address: "El Harrach — Centre commercial",
+      },
+    }));
+
   await prisma.purchaseOrder.upsert({
     where: { poNumber: "PO-20260105-3001" },
     update: {},
     create: {
       poNumber: "PO-20260105-3001",
-      supplier: "Ets El Amel Distribution",
+      supplierId: demoSupplier.id,
+      supplier: demoSupplier.name,
       status: "ORDERED",
       subtotal: 45000,
       expectedDate: new Date(Date.now() + 5 * 24 * 3600 * 1000),
       items: {
         create: [
-          { name: "Tempered Glass 9H", quantity: 100, unitCost: 150, total: 15000 },
-          { name: "Silicone Case iPhone", quantity: 100, unitCost: 300, total: 30000 },
+          { productId: productMap["ACC-GLASS"].id, name: "Tempered Glass 9H", quantity: 100, unitCost: 150, total: 15000 },
+          { productId: productMap["ACC-CASE-IP"].id, name: "Silicone Case iPhone", quantity: 100, unitCost: 300, total: 30000 },
         ],
       },
     },
   });
-  console.log("  purchase orders: 1");
+  console.log("  suppliers: 1, purchase orders: 1");
+
+  // ---- Default shop settings ----
+  const defaultSettings: [string, string][] = [
+    ["shop_name", "PhoneShop Pro"],
+    ["shop_phone", "+213 550 00 00 01"],
+    ["shop_address", "Alger Centre, Algérie"],
+    ["currency", "DZD"],
+  ];
+  for (const [key, value] of defaultSettings) {
+    await prisma.setting.upsert({ where: { key }, update: {}, create: { key, value } });
+  }
 
   // ---- Welcome notification ----
   await prisma.notification.create({

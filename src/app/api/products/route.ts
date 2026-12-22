@@ -9,11 +9,13 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const search = searchParams.get("search") ?? "";
+  const category = searchParams.get("category") ?? "";
   const lowStock = searchParams.get("lowStock") === "1";
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
-  const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 50));
+  const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 20));
 
   const where: Record<string, unknown> = {};
+  if (category) where.category = category;
   if (search) {
     where.OR = [
       { name: { contains: search } },
@@ -24,14 +26,22 @@ export async function GET(req: NextRequest) {
   }
 
   const all = await prisma.product.findMany({
-    where: where as never,
+    where,
     orderBy: { updatedAt: "desc" },
   });
   const filtered = lowStock ? all.filter((p) => p.quantity <= p.minQuantity) : all;
   const total = filtered.length;
   const data = filtered.slice((page - 1) * limit, page * limit);
+  const stockValue = filtered.reduce((s, p) => s + p.quantity * p.costPrice, 0);
 
-  return ok({ data, page, limit, total, totalPages: Math.ceil(total / limit) });
+  return ok({
+    data,
+    page,
+    limit,
+    total,
+    totalPages: Math.max(1, Math.ceil(total / limit)),
+    stockValue,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -46,18 +56,34 @@ export async function POST(req: NextRequest) {
     const existing = await prisma.product.findUnique({ where: { sku: parsed.data.sku } });
     if (existing) return fail("A product with this SKU already exists", 409);
 
-    const product = await prisma.product.create({
-      data: {
-        sku: parsed.data.sku,
-        name: parsed.data.name,
-        category: parsed.data.category,
-        brand: parsed.data.brand || null,
-        description: parsed.data.description || null,
-        costPrice: parsed.data.costPrice,
-        sellPrice: parsed.data.sellPrice,
-        quantity: parsed.data.quantity,
-        minQuantity: parsed.data.minQuantity,
-      },
+    const product = await prisma.$transaction(async (tx) => {
+      const created = await tx.product.create({
+        data: {
+          sku: parsed.data.sku,
+          name: parsed.data.name,
+          category: parsed.data.category,
+          brand: parsed.data.brand || null,
+          description: parsed.data.description || null,
+          costPrice: parsed.data.costPrice,
+          sellPrice: parsed.data.sellPrice,
+          quantity: parsed.data.quantity,
+          minQuantity: parsed.data.minQuantity,
+        },
+      });
+      if (parsed.data.quantity > 0) {
+        await tx.stockMovement.create({
+          data: {
+            productId: created.id,
+            type: "INITIAL",
+            quantity: parsed.data.quantity,
+            beforeQty: 0,
+            afterQty: parsed.data.quantity,
+            reason: "Initial stock",
+            userId: auth.userId,
+          },
+        });
+      }
+      return created;
     });
     return ok({ product }, 201);
   } catch (e) {

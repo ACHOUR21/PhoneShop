@@ -1,18 +1,22 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Package, Plus, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Barcode, History, Package, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
+import { Pagination } from "@/components/ui/pagination";
 import { StockBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatDateTime } from "@/lib/utils";
 
 interface ProductRow {
   id: string;
@@ -20,38 +24,145 @@ interface ProductRow {
   name: string;
   category: string;
   brand?: string;
+  description?: string;
   costPrice: number;
   sellPrice: number;
   quantity: number;
   minQuantity: number;
 }
 
-const EMPTY = { sku: "", name: "", category: "general", brand: "", description: "", costPrice: "0", sellPrice: "0", quantity: "0", minQuantity: "5" };
+const EMPTY = {
+  sku: "",
+  name: "",
+  category: "general",
+  brand: "",
+  description: "",
+  costPrice: "0",
+  sellPrice: "0",
+  quantity: "0",
+  minQuantity: "5",
+};
 
 export default function InventoryPage() {
   const { t } = useTranslation();
+  const canEdit = usePermission("inventory.edit");
   const queryClient = useQueryClient();
+
   const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [page, setPage] = useState(1);
+
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setFormState] = useState(EMPTY);
 
+  const [adjustProduct, setAdjustProduct] = useState<ProductRow | null>(null);
+  const [adjustDelta, setAdjustDelta] = useState("1");
+  const [adjustReason, setAdjustReason] = useState("");
+
+  const [detailProductId, setDetailProductId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState("movements");
+  const [newImei, setNewImei] = useState("");
+  const [newImeiNotes, setNewImeiNotes] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importCsv, setImportCsv] = useState("");
+  const [importing, setImporting] = useState(false);
+
+  async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImportCsv(await file.text());
+  }
+
+  function downloadTemplate() {
+    const sample = "sku,name,category,brand,costPrice,sellPrice,quantity,minQuantity\nACC-001,USB-C Fast Cable,accessories,Anker,600,1400,25,5\n";
+    const blob = new Blob(["\uFEFF" + sample], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "phoneshop-products-template.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function submitCsvImport(e: React.FormEvent) {
+    e.preventDefault();
+    if (!importCsv.trim()) return;
+    setImporting(true);
+    try {
+      const res = await fetch("/api/products/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ csv: importCsv }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Import failed" });
+        return;
+      }
+      toast.success(t("common.saved"), { description: `+${d.created} / ↻${d.updated}` });
+      setImportOpen(false);
+      setImportCsv("");
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const { data, isLoading } = useQuery({
-    queryKey: ["products", search],
+    queryKey: ["products", search, category, lowStockOnly, page],
     queryFn: async () => {
-      const res = await fetch(`/api/products?search=${encodeURIComponent(search)}&limit=100`);
+      const params = new URLSearchParams({
+        search,
+        category,
+        lowStock: lowStockOnly ? "1" : "0",
+        page: String(page),
+        limit: "20",
+      });
+      const res = await fetch(`/api/products?${params}`);
       if (!res.ok) throw new Error("failed");
       return res.json();
     },
   });
 
+  const { data: detailData, refetch: refetchDetail } = useQuery({
+    queryKey: ["product-detail", detailProductId],
+    queryFn: async () => (await fetch(`/api/products/${detailProductId}`)).json(),
+    enabled: !!detailProductId,
+  });
+
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setFormState((f) => ({ ...f, [k]: e.target.value }));
 
-  async function handleCreate(e: React.FormEvent) {
+  function openCreate() {
+    setEditingId(null);
+    setFormState(EMPTY);
+    setDialogOpen(true);
+  }
+
+  function openEdit(p: ProductRow) {
+    setEditingId(p.id);
+    setFormState({
+      sku: p.sku,
+      name: p.name,
+      category: p.category,
+      brand: p.brand ?? "",
+      description: p.description ?? "",
+      costPrice: String(p.costPrice),
+      sellPrice: String(p.sellPrice),
+      quantity: String(p.quantity),
+      minQuantity: String(p.minQuantity),
+    });
+    setDialogOpen(true);
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const res = await fetch("/api/products", {
-      method: "POST",
+    const url = editingId ? `/api/products/${editingId}` : "/api/products";
+    const res = await fetch(url, {
+      method: editingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...form,
@@ -68,15 +179,65 @@ export default function InventoryPage() {
     }
     toast.success(t("common.saved"));
     setDialogOpen(false);
+    setEditingId(null);
     setFormState(EMPTY);
     queryClient.invalidateQueries({ queryKey: ["products"] });
+  }
+
+  async function handleAdjust(e: React.FormEvent) {
+    e.preventDefault();
+    if (!adjustProduct) return;
+    const res = await fetch(`/api/products/${adjustProduct.id}/adjust`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ delta: Number(adjustDelta), reason: adjustReason }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
+      return;
+    }
+    toast.success(t("common.saved"));
+    setAdjustProduct(null);
+    setAdjustDelta("1");
+    setAdjustReason("");
+    queryClient.invalidateQueries({ queryKey: ["products"] });
+  }
+
+  async function handleAddImei(e: React.FormEvent) {
+    e.preventDefault();
+    if (!detailProductId || !newImei.trim()) return;
+    const res = await fetch(`/api/products/${detailProductId}/serials`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imei: newImei.trim(), notes: newImeiNotes }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
+      return;
+    }
+    toast.success(t("common.saved"));
+    setNewImei("");
+    setNewImeiNotes("");
+    refetchDetail();
+  }
+
+  async function handleDeleteImei(serialId: string) {
+    if (!detailProductId) return;
+    const res = await fetch(`/api/products/${detailProductId}/serials?serialId=${serialId}`, { method: "DELETE" });
+    if (res.ok) {
+      toast.success(t("common.deleted"));
+      refetchDetail();
+    }
   }
 
   async function handleDelete() {
     if (!deleteId) return;
     const res = await fetch(`/api/products/${deleteId}`, { method: "DELETE" });
     if (!res.ok) {
-      toast.error(t("common.error"));
+      const d = await res.json().catch(() => ({}));
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
       return;
     }
     toast.success(t("common.deleted"));
@@ -85,7 +246,7 @@ export default function InventoryPage() {
   }
 
   const products: ProductRow[] = data?.data ?? [];
-  const stockValue = products.reduce((s, p) => s + p.quantity * p.costPrice, 0);
+  const stockValue = data?.stockValue ?? 0;
 
   return (
     <div>
@@ -93,16 +254,58 @@ export default function InventoryPage() {
         title={t("inventory.title")}
         description={`${t("inventory.subtitle")} — ${t("inventory.value")}: ${formatCurrency(stockValue)}`}
         action={
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="size-4" />
-            {t("inventory.new")}
-          </Button>
+          canEdit ? (
+            <div className="flex gap-2">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload className="size-4" />
+                {t("inventory.importCsv")}
+              </Button>
+              <Button onClick={openCreate}>
+                <Plus className="size-4" />
+                {t("inventory.new")}
+              </Button>
+            </div>
+          ) : undefined
         }
       />
 
-      <div className="relative mb-4">
-        <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input placeholder={t("common.search")} value={search} onChange={(e) => setSearch(e.target.value)} className="ps-9" />
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+        <div className="relative flex-1">
+          <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder={t("common.search")}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="ps-9"
+          />
+        </div>
+        <Select
+          value={category}
+          onChange={(e) => {
+            setCategory(e.target.value);
+            setPage(1);
+          }}
+          className="sm:w-44"
+        >
+          <option value="">{t("common.all")}</option>
+          {PRODUCT_CATEGORIES.map((c) => (
+            <option key={c} value={c}>{t(`productCat.${c}`)}</option>
+          ))}
+        </Select>
+        <Button
+          type="button"
+          variant={lowStockOnly ? "destructive" : "outline"}
+          onClick={() => {
+            setLowStockOnly((v) => !v);
+            setPage(1);
+          }}
+        >
+          <AlertTriangle className="size-4" />
+          {t("inventory.lowStock")}
+        </Button>
       </div>
 
       {isLoading ? (
@@ -110,49 +313,86 @@ export default function InventoryPage() {
       ) : products.length === 0 ? (
         <EmptyState icon={<Package className="size-10" />} title={t("inventory.noProducts")} />
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("inventory.sku")}</TableHead>
-              <TableHead>{t("inventory.product")}</TableHead>
-              <TableHead>{t("inventory.category")}</TableHead>
-              <TableHead>{t("inventory.costPrice")}</TableHead>
-              <TableHead>{t("inventory.sellPrice")}</TableHead>
-              <TableHead>{t("inventory.quantity")}</TableHead>
-              <TableHead>{t("common.status")}</TableHead>
-              <TableHead>{t("common.actions")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {products.map((p) => (
-              <TableRow key={p.id}>
-                <TableCell className="font-mono text-xs" dir="ltr">{p.sku}</TableCell>
-                <TableCell>
-                  <p className="font-medium">{p.name}</p>
-                  {p.brand && <p className="text-xs text-muted-foreground">{p.brand}</p>}
-                </TableCell>
-                <TableCell className="text-xs">{p.category}</TableCell>
-                <TableCell className="text-xs">{formatCurrency(p.costPrice)}</TableCell>
-                <TableCell className="font-semibold">{formatCurrency(p.sellPrice)}</TableCell>
-                <TableCell className="font-bold">{p.quantity}</TableCell>
-                <TableCell><StockBadge quantity={p.quantity} min={p.minQuantity} /></TableCell>
-                <TableCell>
-                  <Button size="icon-sm" variant="ghost" onClick={() => setDeleteId(p.id)}>
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                </TableCell>
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("inventory.sku")}</TableHead>
+                <TableHead>{t("inventory.product")}</TableHead>
+                <TableHead>{t("inventory.category")}</TableHead>
+                <TableHead>{t("inventory.costPrice")}</TableHead>
+                <TableHead>{t("inventory.sellPrice")}</TableHead>
+                <TableHead>{t("inventory.quantity")}</TableHead>
+                <TableHead>{t("common.status")}</TableHead>
+                <TableHead>{t("common.actions")}</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {products.map((p) => (
+                <TableRow key={p.id}>
+                  <TableCell className="font-mono text-xs" dir="ltr">{p.sku}</TableCell>
+                  <TableCell>
+                    <p className="font-medium">{p.name}</p>
+                    {p.brand && <p className="text-xs text-muted-foreground">{p.brand}</p>}
+                  </TableCell>
+                  <TableCell className="text-xs">{t(`productCat.${p.category}`)}</TableCell>
+                  <TableCell className="text-xs">{formatCurrency(p.costPrice)}</TableCell>
+                  <TableCell className="font-semibold">{formatCurrency(p.sellPrice)}</TableCell>
+                  <TableCell className="font-bold">{p.quantity}</TableCell>
+                  <TableCell><StockBadge quantity={p.quantity} min={p.minQuantity} /></TableCell>
+                  <TableCell>
+                    <div className="flex gap-1">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title={t("inventory.movements")}
+                        onClick={() => {
+                          setDetailProductId(p.id);
+                          setDetailTab("movements");
+                        }}
+                      >
+                        <History className="size-4" />
+                      </Button>
+                      {canEdit && (
+                        <>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            title={t("inventory.adjustStock")}
+                            onClick={() => setAdjustProduct(p)}
+                          >
+                            <ArrowUpDown className="size-4 text-primary" />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" title={t("common.edit")} onClick={() => openEdit(p)}>
+                            <Pencil className="size-4" />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" title={t("common.delete")} onClick={() => setDeleteId(p.id)}>
+                            <Trash2 className="size-4 text-destructive" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pagination
+            page={data?.page ?? 1}
+            totalPages={data?.totalPages ?? 1}
+            total={data?.total}
+            onPageChange={setPage}
+          />
+        </>
       )}
 
+      {/* Create / Edit dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogHeader>
-          <DialogTitle>{t("inventory.new")}</DialogTitle>
+          <DialogTitle>{editingId ? t("common.edit") : t("inventory.new")}</DialogTitle>
           <DialogDescription>{t("inventory.subtitle")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleCreate} className="grid gap-3">
+        <form onSubmit={handleSubmit} className="grid gap-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label>{t("inventory.sku")} *</Label>
@@ -168,7 +408,7 @@ export default function InventoryPage() {
               <Label>{t("inventory.category")}</Label>
               <Select value={form.category} onChange={set("category")}>
                 {PRODUCT_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
+                  <option key={c} value={c}>{t(`productCat.${c}`)}</option>
                 ))}
               </Select>
             </div>
@@ -203,7 +443,157 @@ export default function InventoryPage() {
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>
-            <Button type="submit">{t("common.create")}</Button>
+            <Button type="submit">{editingId ? t("common.save") : t("common.create")}</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      {/* Quick Stock Adjustment dialog */}
+      <Dialog open={!!adjustProduct} onOpenChange={(o) => !o && setAdjustProduct(null)}>
+        <DialogHeader>
+          <DialogTitle>{t("inventory.adjustStock")} — {adjustProduct?.name}</DialogTitle>
+          <DialogDescription>
+            {t("inventory.quantity")}: {adjustProduct?.quantity ?? 0}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleAdjust} className="space-y-3">
+          <div className="space-y-1">
+            <Label>{t("inventory.deltaHint")}</Label>
+            <Input type="number" value={adjustDelta} onChange={(e) => setAdjustDelta(e.target.value)} required dir="ltr" />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("inventory.reason")} *</Label>
+            <Input value={adjustReason} onChange={(e) => setAdjustReason(e.target.value)} required placeholder="Stocktake / Damaged / Supplier bonus" />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setAdjustProduct(null)}>{t("common.cancel")}</Button>
+            <Button type="submit">{t("common.save")}</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      {/* Product Movements + IMEI Serials dialog */}
+      <Dialog open={!!detailProductId} onOpenChange={(o) => !o && setDetailProductId(null)} className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{detailData?.product?.name ?? t("inventory.movements")}</DialogTitle>
+          <DialogDescription className="font-mono" dir="ltr">{detailData?.product?.sku}</DialogDescription>
+        </DialogHeader>
+        <Tabs value={detailTab} onValueChange={setDetailTab}>
+          <TabsList>
+            <TabsTrigger value="movements">
+              <History className="size-3.5 me-1" />
+              {t("inventory.movements")}
+            </TabsTrigger>
+            <TabsTrigger value="serials">
+              <Barcode className="size-3.5 me-1" />
+              IMEI / {t("repairs.serial")} ({detailData?.product?.serializedItems?.length ?? 0})
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="movements">
+            <div className="max-h-72 space-y-2 overflow-y-auto text-sm">
+              {(detailData?.product?.stockMovements ?? []).map(
+                (m: { id: string; type: string; quantity: number; beforeQty: number; afterQty: number; reason?: string; createdAt: string; user?: { name: string } }) => (
+                  <div key={m.id} className="flex items-center justify-between rounded-lg border p-2.5">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Badge variant={m.quantity > 0 ? "success" : "destructive"}>
+                          {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
+                        </Badge>
+                        <span className="font-mono text-xs">{m.type}</span>
+                        <span className="text-xs text-muted-foreground">
+                          ({m.beforeQty} → {m.afterQty})
+                        </span>
+                      </div>
+                      {m.reason && <p className="mt-1 text-xs text-muted-foreground">{m.reason}</p>}
+                    </div>
+                    <div className="text-end text-xs text-muted-foreground">
+                      <p>{formatDateTime(m.createdAt)}</p>
+                      {m.user?.name && <p>{m.user.name}</p>}
+                    </div>
+                  </div>
+                )
+              )}
+              {(!detailData?.product?.stockMovements || detailData.product.stockMovements.length === 0) && (
+                <p className="py-6 text-center text-muted-foreground">{t("common.noResults")}</p>
+              )}
+            </div>
+          </TabsContent>
+
+          <TabsContent value="serials">
+            {canEdit && (
+              <form onSubmit={handleAddImei} className="mb-3 flex gap-2">
+                <Input
+                  value={newImei}
+                  onChange={(e) => setNewImei(e.target.value)}
+                  placeholder="IMEI / S/N"
+                  dir="ltr"
+                  className="font-mono"
+                  required
+                />
+                <Input
+                  value={newImeiNotes}
+                  onChange={(e) => setNewImeiNotes(e.target.value)}
+                  placeholder={t("common.notes")}
+                />
+                <Button type="submit" size="sm">
+                  <Plus className="size-4" />
+                </Button>
+              </form>
+            )}
+            <div className="max-h-64 space-y-2 overflow-y-auto text-sm">
+              {(detailData?.product?.serializedItems ?? []).map(
+                (s: { id: string; imei: string; status: string; notes?: string; createdAt: string }) => (
+                  <div key={s.id} className="flex items-center justify-between rounded-lg border p-2.5">
+                    <div>
+                      <p className="font-mono text-xs font-semibold" dir="ltr">{s.imei}</p>
+                      {s.notes && <p className="text-xs text-muted-foreground">{s.notes}</p>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge variant={s.status === "IN_STOCK" ? "success" : "secondary"}>{s.status}</Badge>
+                      {canEdit && s.status !== "SOLD" && (
+                        <Button size="icon-sm" variant="ghost" onClick={() => handleDeleteImei(s.id)}>
+                          <Trash2 className="size-3.5 text-destructive" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )
+              )}
+              {(!detailData?.product?.serializedItems || detailData.product.serializedItems.length === 0) && (
+                <p className="py-6 text-center text-muted-foreground">{t("common.noResults")}</p>
+              )}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </Dialog>
+
+      <Dialog open={importOpen} onOpenChange={setImportOpen} className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{t("inventory.importCsv")}</DialogTitle>
+          <DialogDescription>{t("inventory.importCsvDesc")}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submitCsvImport} className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <Input type="file" accept=".csv,text/csv" onChange={handleCsvFile} />
+            <Button type="button" size="sm" variant="outline" onClick={downloadTemplate}>
+              {t("inventory.csvTemplate")}
+            </Button>
+          </div>
+          <Textarea
+            value={importCsv}
+            onChange={(e) => setImportCsv(e.target.value)}
+            rows={6}
+            dir="ltr"
+            className="font-mono text-xs"
+            placeholder="sku,name,category,brand,costPrice,sellPrice,quantity,minQuantity"
+            required
+          />
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>{t("common.cancel")}</Button>
+            <Button type="submit" disabled={importing}>
+              {importing ? t("common.loading") : t("inventory.importCsv")}
+            </Button>
           </DialogFooter>
         </form>
       </Dialog>

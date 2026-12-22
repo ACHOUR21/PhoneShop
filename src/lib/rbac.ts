@@ -88,6 +88,7 @@ export const ROUTE_PERMISSIONS: Record<string, Permission> = {
   "/sales": "sales.view",
   "/inventory": "inventory.view",
   "/purchase-orders": "purchasing.view",
+  "/suppliers": "purchasing.view",
   "/expenses": "expenses.view",
   "/reports": "reports.view",
   "/settings": "settings.manage",

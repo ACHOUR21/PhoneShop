@@ -1,13 +1,20 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Monitor, Users, Wallet, Wrench } from "lucide-react";
+import { AlertTriangle, Barcode, Clock, Monitor, Package, Plus, ShoppingCart, Users, Wallet, Wrench } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { PageHeader, Skeleton, StatCard } from "@/components/ui/misc";
 import { RepairStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
@@ -19,7 +26,41 @@ async function fetchStats() {
 
 export default function DashboardPage() {
   const { t } = useTranslation();
+  const canCreateRepair = usePermission("repairs.create");
+  const canCreateSale = usePermission("sales.create");
+  const canViewInventory = usePermission("inventory.view");
   const { data, isLoading, error } = useQuery({ queryKey: ["dashboard-stats"], queryFn: fetchStats });
+
+  const [imeiOpen, setImeiOpen] = useState(false);
+  const [imeiQuery, setImeiQuery] = useState("");
+  const [imeiLoading, setImeiLoading] = useState(false);
+  const [imeiResult, setImeiResult] = useState<{
+    serial?: {
+      imei: string;
+      status: string;
+      product?: { name: string; sku: string };
+      sale?: { invoiceNumber: string; createdAt: string; customer?: { name: string; phone: string } };
+      warrantyUntil?: string;
+    } | null;
+    repairs: { id: string; ticketNumber: string; brand: string; model: string; status: string; createdAt: string }[];
+  } | null>(null);
+
+  async function handleImeiLookup(e: React.FormEvent) {
+    e.preventDefault();
+    if (!imeiQuery.trim()) return;
+    setImeiLoading(true);
+    setImeiResult(null);
+    try {
+      const res = await fetch(`/api/serials/lookup?imei=${encodeURIComponent(imeiQuery.trim())}`);
+      if (!res.ok) {
+        toast.error(t("common.noResults"));
+        return;
+      }
+      setImeiResult(await res.json());
+    } finally {
+      setImeiLoading(false);
+    }
+  }
 
   if (isLoading) {
     return (
@@ -42,14 +83,43 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <PageHeader title={t("dashboard.title")} description={t("dashboard.subtitle")} />
+      <PageHeader
+        title={t("dashboard.title")}
+        description={t("dashboard.subtitle")}
+        action={
+          <div className="flex flex-wrap gap-2">
+            {canCreateRepair && (
+              <Link href="/repairs">
+                <Button size="sm">
+                  <Plus className="size-4" />
+                  {t("repairs.new")}
+                </Button>
+              </Link>
+            )}
+            {canCreateSale && (
+              <Link href="/sales">
+                <Button size="sm" variant="outline">
+                  <ShoppingCart className="size-4" />
+                  {t("nav.sales")}
+                </Button>
+              </Link>
+            )}
+            {canViewInventory && (
+              <Button size="sm" variant="outline" onClick={() => setImeiOpen(true)}>
+                <Barcode className="size-4" />
+                {t("imei.lookup")}
+              </Button>
+            )}
+          </div>
+        }
+      />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title={t("dashboard.revenue")}
           value={formatCurrency(data.revenueMonth ?? 0)}
           icon={<Wallet className="size-4" />}
-          hint={`${t("dashboard.todaySales")}: ${formatCurrency(data.todaySales ?? 0)}`}
+          hint={`${t("nav.sales")}: ${formatCurrency(data.posRevenueMonth ?? 0)} | ${t("nav.repairs")}: ${formatCurrency(data.repairRevenueMonth ?? 0)}`}
         />
         <StatCard
           title={t("dashboard.repairs")}
@@ -69,6 +139,73 @@ export default function DashboardPage() {
           trend={(data.lowStockCount ?? 0) > 0 ? "down" : "neutral"}
         />
       </div>
+
+      {/* Actionable alerts: Overdue repairs & Low stock items */}
+      {((data.overdueRepairs?.length ?? 0) > 0 || (data.lowStockItems?.length ?? 0) > 0) && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {(data.overdueRepairs?.length ?? 0) > 0 && (
+            <Card className="border-amber-500/40">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-amber-600">
+                  <Clock className="size-4" />
+                  {t("dashboard.overdueRepairs")} ({data.overdueRepairs.length})
+                </CardTitle>
+                <Link href="/repairs" className="text-xs text-primary hover:underline">
+                  {t("dashboard.viewAll")}
+                </Link>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {data.overdueRepairs.map(
+                  (r: { id: string; ticketNumber: string; brand: string; model: string; dueDate: string; customer?: { name: string } }) => (
+                    <Link
+                      key={r.id}
+                      href={`/repairs/${r.id}`}
+                      className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent/50"
+                    >
+                      <div>
+                        <span className="font-mono text-xs font-semibold text-primary" dir="ltr">{r.ticketNumber}</span>
+                        <span className="ms-2 text-xs">{r.brand} {r.model} — {r.customer?.name}</span>
+                      </div>
+                      <Badge variant="destructive">{formatDate(r.dueDate)}</Badge>
+                    </Link>
+                  )
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {(data.lowStockItems?.length ?? 0) > 0 && (
+            <Card className="border-destructive/40">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-destructive">
+                  <Package className="size-4" />
+                  {t("dashboard.lowStock")} ({data.lowStockCount})
+                </CardTitle>
+                <Link href="/purchase-orders" className="text-xs text-primary hover:underline">
+                  {t("po.new")}
+                </Link>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {data.lowStockItems.map((p: { id: string; sku: string; name: string; quantity: number; minQuantity: number }) => (
+                  <Link
+                    key={p.id}
+                    href="/inventory"
+                    className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent/50"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium">{p.name}</p>
+                      <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">{p.sku}</p>
+                    </div>
+                    <Badge variant={p.quantity === 0 ? "destructive" : "warning"}>
+                      {p.quantity} / {p.minQuantity}
+                    </Badge>
+                  </Link>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -184,7 +321,13 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+      <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <StatCard
+          title={t("reports.cogs")}
+          value={formatCurrency(data.cogsMonth ?? 0)}
+          icon={<Package className="size-4" />}
+          hint={`${t("reports.grossProfit")}: ${formatCurrency(data.grossProfit ?? 0)}`}
+        />
         <StatCard
           title={t("dashboard.expenses")}
           value={formatCurrency(data.expensesMonth ?? 0)}
@@ -197,6 +340,70 @@ export default function DashboardPage() {
           trend={(data.profit ?? 0) >= 0 ? "up" : "down"}
         />
       </div>
+
+      {/* IMEI / Warranty Lookup dialog */}
+      <Dialog open={imeiOpen} onOpenChange={setImeiOpen}>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Barcode className="size-4" />
+            {t("imei.lookup")}
+          </DialogTitle>
+        </DialogHeader>
+        <form onSubmit={handleImeiLookup} className="flex gap-2">
+          <Input
+            value={imeiQuery}
+            onChange={(e) => setImeiQuery(e.target.value)}
+            placeholder="IMEI / Serial Number"
+            dir="ltr"
+            className="font-mono"
+            required
+          />
+          <Button type="submit" disabled={imeiLoading}>
+            {imeiLoading ? t("common.loading") : t("common.search")}
+          </Button>
+        </form>
+        {imeiResult && (
+          <div className="mt-3 space-y-3 text-sm">
+            {imeiResult.serial && (
+              <div className="rounded-lg border p-3 space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono font-bold" dir="ltr">{imeiResult.serial.imei}</span>
+                  <Badge variant={imeiResult.serial.status === "IN_STOCK" ? "success" : "secondary"}>
+                    {imeiResult.serial.status}
+                  </Badge>
+                </div>
+                {imeiResult.serial.product && (
+                  <p className="text-xs">{imeiResult.serial.product.name} ({imeiResult.serial.product.sku})</p>
+                )}
+                {imeiResult.serial.sale && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("sales.invoice")}: <span className="font-mono">{imeiResult.serial.sale.invoiceNumber}</span> —{" "}
+                    {formatDate(imeiResult.serial.sale.createdAt)}
+                    {imeiResult.serial.sale.customer ? ` (${imeiResult.serial.sale.customer.name})` : ""}
+                  </p>
+                )}
+              </div>
+            )}
+            {imeiResult.repairs.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-muted-foreground">{t("nav.repairs")}</p>
+                {imeiResult.repairs.map((r) => (
+                  <Link
+                    key={r.id}
+                    href={`/repairs/${r.id}`}
+                    onClick={() => setImeiOpen(false)}
+                    className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent"
+                  >
+                    <span className="font-mono text-xs text-primary" dir="ltr">{r.ticketNumber}</span>
+                    <span className="text-xs">{r.brand} {r.model}</span>
+                    <RepairStatusBadge status={r.status} />
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

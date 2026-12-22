@@ -1,4 +1,4 @@
-import { isAuthResponse, ok, requireAuth } from "@/lib/api-helpers";
+import { isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
 
 function startOfDay(d: Date) {
@@ -8,16 +8,18 @@ function startOfDay(d: Date) {
 }
 
 export async function GET() {
-  const auth = await requireAuth();
+  const auth = await requirePermissionApi("dashboard.view");
   if (isAuthResponse(auth)) return auth;
 
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const todayStart = startOfDay(now);
+  const weekStart = new Date(now.getTime() - 6 * 24 * 3600 * 1000);
 
   const [
-    salesMonth,
+    salesMonthRows,
     salesToday,
+    repairsMonthRows,
     expensesMonth,
     activeRepairs,
     pendingPickup,
@@ -28,13 +30,20 @@ export async function GET() {
     recentSales,
     salesWeek,
   ] = await Promise.all([
-    prisma.sale.aggregate({ _sum: { total: true }, where: { createdAt: { gte: monthStart }, status: "COMPLETED" } }),
-    prisma.sale.aggregate({ _sum: { total: true }, where: { createdAt: { gte: todayStart }, status: "COMPLETED" } }),
+    prisma.sale.findMany({
+      where: { createdAt: { gte: monthStart }, status: { in: ["COMPLETED", "PENDING"] } },
+      include: { items: { include: { product: { select: { costPrice: true } } } } },
+    }),
+    prisma.sale.aggregate({ _sum: { total: true }, where: { createdAt: { gte: todayStart }, status: { in: ["COMPLETED", "PENDING"] } } }),
+    prisma.repair.findMany({
+      where: { createdAt: { gte: monthStart }, status: { not: "CANCELLED" } },
+      include: { parts: true },
+    }),
     prisma.expense.aggregate({ _sum: { amount: true }, where: { date: { gte: monthStart } } }),
     prisma.repair.count({ where: { status: { notIn: ["DELIVERED", "CANCELLED"] } } }),
     prisma.repair.count({ where: { status: "READY" } }),
     prisma.customer.count(),
-    prisma.product.findMany({ select: { quantity: true, minQuantity: true } }),
+    prisma.product.findMany({ select: { id: true, sku: true, name: true, quantity: true, minQuantity: true } }),
     prisma.repair.groupBy({ by: ["status"], _count: { status: true } }),
     prisma.repair.findMany({
       orderBy: { createdAt: "desc" },
@@ -47,34 +56,79 @@ export async function GET() {
       select: { id: true, invoiceNumber: true, total: true, createdAt: true },
     }),
     prisma.sale.findMany({
-      where: { createdAt: { gte: new Date(now.getTime() - 6 * 24 * 3600 * 1000) }, status: "COMPLETED" },
+      where: { createdAt: { gte: weekStart }, status: { in: ["COMPLETED", "PENDING"] } },
       select: { total: true, createdAt: true },
     }),
   ]);
 
-  const revenueMonth = salesMonth._sum.total ?? 0;
-  const expenses = expensesMonth._sum.amount ?? 0;
+  const overdueRepairs = await prisma.repair.findMany({
+    where: {
+      dueDate: { lt: now },
+      status: { notIn: ["DELIVERED", "CANCELLED"] },
+    },
+    include: { customer: { select: { name: true, phone: true } } },
+    orderBy: { dueDate: "asc" },
+    take: 5,
+  });
 
-  // Build 7-day revenue series
+  // POS sales revenue + COGS
+  let posRevenueMonth = 0;
+  let posCogsMonth = 0;
+  for (const s of salesMonthRows) {
+    posRevenueMonth += Number(s.total) || 0;
+    for (const it of (s.items ?? []) as { quantity: number; product?: { costPrice?: number } | null }[]) {
+      posCogsMonth += (Number(it.quantity) || 0) * (Number(it.product?.costPrice) || 0);
+    }
+  }
+
+  // Repair collected revenue + parts cost
+  let repairRevenueMonth = 0;
+  let repairPartsCost = 0;
+  for (const r of repairsMonthRows) {
+    repairRevenueMonth += Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
+    for (const p of (r.parts ?? []) as { quantity: number; unitCost: number }[]) {
+      repairPartsCost += (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
+    }
+  }
+
+  const revenueMonth = posRevenueMonth + repairRevenueMonth;
+  const cogsMonth = posCogsMonth + repairPartsCost;
+  const expenses = expensesMonth._sum.amount ?? 0;
+  const grossProfit = revenueMonth - cogsMonth;
+  const profit = grossProfit - expenses;
+
+  // Build 7-day revenue series (sales + repairs)
+  const repairsWeek = repairsMonthRows.filter((r) => new Date(r.createdAt).getTime() >= weekStart.getTime());
   const days: { day: string; total: number }[] = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date(now.getTime() - i * 24 * 3600 * 1000);
     const key = d.toISOString().slice(0, 10);
-    const total = salesWeek
-      .filter((s) => s.createdAt.toISOString().slice(0, 10) === key)
-      .reduce((sum, s) => sum + s.total, 0);
-    days.push({ day: d.toLocaleDateString("en", { weekday: "short" }), total });
+    const sTotal = salesWeek
+      .filter((s) => new Date(s.createdAt).toISOString().slice(0, 10) === key)
+      .reduce((sum, s) => sum + Number(s.total), 0);
+    const rTotal = repairsWeek
+      .filter((r) => new Date(r.createdAt).toISOString().slice(0, 10) === key)
+      .reduce((sum, r) => sum + Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0)), 0);
+    days.push({ day: d.toLocaleDateString("en", { weekday: "short" }), total: sTotal + rTotal });
   }
+
+  const lowStockItems = products.filter((p) => p.quantity <= p.minQuantity);
 
   return ok({
     revenueMonth,
+    posRevenueMonth,
+    repairRevenueMonth,
+    cogsMonth,
+    grossProfit,
     todaySales: salesToday._sum.total ?? 0,
     expensesMonth: expenses,
-    profit: revenueMonth - expenses,
+    profit,
     activeRepairs,
     pendingPickup,
     totalCustomers,
-    lowStockCount: products.filter((p) => p.quantity <= p.minQuantity).length,
+    lowStockCount: lowStockItems.length,
+    lowStockItems: lowStockItems.slice(0, 5),
+    overdueRepairs,
     revenueByDay: days,
     repairsByStatus: repairsByStatusRaw.map((r) => ({ status: r.status, count: r._count.status })),
     recentRepairs,

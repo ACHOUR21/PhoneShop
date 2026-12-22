@@ -35,16 +35,14 @@ export default function LoginPage() {
         toast.info(t("auth.twoFactor"), { description: t("auth.twoFactorDesc") });
         return;
       }
+      if (result?.error === "TOO_MANY_ATTEMPTS") {
+        toast.error(t("common.error"), { description: t("auth.tooManyAttempts") });
+        return;
+      }
       if (result?.error) {
         toast.error(t("common.error"), { description: t("auth.invalid") });
         return;
       }
-      // Record login session (fire and forget)
-      fetch("/api/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userAgent: navigator.userAgent }),
-      }).catch(() => {});
       toast.success(t("auth.welcomeBack"));
       router.push("/dashboard");
       router.refresh();
@@ -98,8 +96,7 @@ export default function LoginPage() {
               <Label htmlFor="totp">{t("auth.twoFactor")}</Label>
               <Input
                 id="totp"
-                inputMode="numeric"
-                maxLength={8}
+                maxLength={12}
                 placeholder="123456"
                 dir="ltr"
                 className="text-center font-mono text-lg tracking-widest"
@@ -126,10 +123,12 @@ export default function LoginPage() {
             {t("nav.tracking")}
           </Link>
         </div>
-        <div className="mt-4 rounded-lg bg-muted/50 p-3 text-xs" dir="ltr">
-          <p className="font-semibold mb-1">Demo:</p>
-          <p className="font-mono">admin@phoneshop.dz / admin123</p>
-        </div>
+        {process.env.NEXT_PUBLIC_DEMO_MODE === "true" && (
+          <div className="mt-4 rounded-lg bg-muted/50 p-3 text-xs" dir="ltr">
+            <p className="font-semibold mb-1">Demo:</p>
+            <p className="font-mono">admin@phoneshop.dz / admin123</p>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

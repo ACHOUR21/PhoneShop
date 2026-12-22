@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Users as UsersIcon } from "lucide-react";
+import { KeyRound, Plus, ShieldOff, Users as UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -9,9 +9,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select } from "@/components/ui/input";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
+import { Pagination } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTranslation } from "@/hooks/use-translation";
 import { ROLE_LIST } from "@/lib/constants";
+import { formatDateTime } from "@/lib/utils";
 
 interface UserRow {
   id: string;
@@ -25,12 +28,24 @@ interface UserRow {
 export default function UsersPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
+  const [tab, setTab] = useState("users");
+  const [auditPage, setAuditPage] = useState(1);
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER" });
+
+  const [resetUser, setResetUser] = useState<UserRow | null>(null);
+  const [newPassword, setNewPassword] = useState("");
 
   const { data, isLoading } = useQuery({
     queryKey: ["users"],
     queryFn: async () => (await fetch("/api/users")).json(),
+  });
+
+  const { data: auditData } = useQuery({
+    queryKey: ["audit-logs", auditPage],
+    queryFn: async () => (await fetch(`/api/audit-logs?page=${auditPage}&limit=25`)).json(),
+    enabled: tab === "audit",
   });
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -54,32 +69,29 @@ export default function UsersPage() {
     queryClient.invalidateQueries({ queryKey: ["users"] });
   }
 
-  async function toggleActive(u: UserRow) {
-    const res = await fetch(`/api/users/${u.id}`, {
+  async function patchUser(id: string, body: Record<string, unknown>) {
+    const res = await fetch(`/api/users/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ active: !u.active }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
-      toast.error(t("common.error"));
-      return;
+      const d = await res.json().catch(() => ({}));
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
+      return false;
     }
     toast.success(t("common.saved"));
     queryClient.invalidateQueries({ queryKey: ["users"] });
+    return true;
   }
 
-  async function changeRole(u: UserRow, role: string) {
-    const res = await fetch(`/api/users/${u.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role }),
-    });
-    if (!res.ok) {
-      toast.error(t("common.error"));
-      return;
+  async function handleAdminResetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resetUser) return;
+    if (await patchUser(resetUser.id, { newPassword })) {
+      setResetUser(null);
+      setNewPassword("");
     }
-    toast.success(t("common.saved"));
-    queryClient.invalidateQueries({ queryKey: ["users"] });
   }
 
   const users: UserRow[] = data?.users ?? [];
@@ -97,50 +109,107 @@ export default function UsersPage() {
         }
       />
 
-      {isLoading ? (
-        <Skeleton className="h-64" />
-      ) : users.length === 0 ? (
-        <EmptyState icon={<UsersIcon className="size-10" />} title={t("users.noUsers")} />
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("common.name")}</TableHead>
-              <TableHead>{t("common.email")}</TableHead>
-              <TableHead>{t("common.role")}</TableHead>
-              <TableHead>2FA</TableHead>
-              <TableHead>{t("common.status")}</TableHead>
-              <TableHead>{t("common.actions")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {users.map((u) => (
-              <TableRow key={u.id}>
-                <TableCell className="font-medium">{u.name}</TableCell>
-                <TableCell className="text-xs" dir="ltr">{u.email}</TableCell>
-                <TableCell>
-                  <Select value={u.role} onChange={(e) => changeRole(u, e.target.value)} className="h-8 w-36 text-xs">
-                    {ROLE_LIST.map((r) => (
-                      <option key={r} value={r}>{t(`role.${r}`)}</option>
-                    ))}
-                  </Select>
-                </TableCell>
-                <TableCell>
-                  {u.twoFactorEnabled ? <Badge variant="success">{t("settings.enabled")}</Badge> : <Badge variant="secondary">{t("settings.disabled")}</Badge>}
-                </TableCell>
-                <TableCell>
-                  {u.active ? <Badge variant="success">{t("users.activate")}</Badge> : <Badge variant="destructive">{t("users.deactivate")}</Badge>}
-                </TableCell>
-                <TableCell>
-                  <Button size="sm" variant="outline" onClick={() => toggleActive(u)}>
-                    {u.active ? t("users.deactivate") : t("users.activate")}
-                  </Button>
-                </TableCell>
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList className="mb-4">
+          <TabsTrigger value="users">{t("users.title")}</TabsTrigger>
+          <TabsTrigger value="audit">{t("audit.title")}</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="users">
+          {isLoading ? (
+            <Skeleton className="h-64" />
+          ) : users.length === 0 ? (
+            <EmptyState icon={<UsersIcon className="size-10" />} title={t("users.noUsers")} />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("common.name")}</TableHead>
+                  <TableHead>{t("common.email")}</TableHead>
+                  <TableHead>{t("common.role")}</TableHead>
+                  <TableHead>2FA</TableHead>
+                  <TableHead>{t("common.status")}</TableHead>
+                  <TableHead>{t("common.actions")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {users.map((u) => (
+                  <TableRow key={u.id}>
+                    <TableCell className="font-medium">{u.name}</TableCell>
+                    <TableCell className="text-xs" dir="ltr">{u.email}</TableCell>
+                    <TableCell>
+                      <Select value={u.role} onChange={(e) => patchUser(u.id, { role: e.target.value })} className="h-8 w-36 text-xs">
+                        {ROLE_LIST.map((r) => (
+                          <option key={r} value={r}>{t(`role.${r}`)}</option>
+                        ))}
+                      </Select>
+                    </TableCell>
+                    <TableCell>
+                      {u.twoFactorEnabled ? <Badge variant="success">{t("settings.enabled")}</Badge> : <Badge variant="secondary">{t("settings.disabled")}</Badge>}
+                    </TableCell>
+                    <TableCell>
+                      {u.active ? <Badge variant="success">{t("users.active")}</Badge> : <Badge variant="destructive">{t("users.inactive")}</Badge>}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap gap-1">
+                        <Button size="sm" variant="outline" onClick={() => patchUser(u.id, { active: !u.active })}>
+                          {u.active ? t("users.deactivate") : t("users.activate")}
+                        </Button>
+                        <Button size="icon-sm" variant="ghost" title={t("settings.changePassword")} onClick={() => setResetUser(u)}>
+                          <KeyRound className="size-4" />
+                        </Button>
+                        {u.twoFactorEnabled && (
+                          <Button size="icon-sm" variant="ghost" title={t("settings.disable2FA")} onClick={() => patchUser(u.id, { reset2FA: true })}>
+                            <ShieldOff className="size-4 text-destructive" />
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </TabsContent>
+
+        <TabsContent value="audit">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("common.date")}</TableHead>
+                <TableHead>{t("common.name")}</TableHead>
+                <TableHead>{t("audit.action")}</TableHead>
+                <TableHead>{t("audit.entity")}</TableHead>
+                <TableHead>{t("audit.details")}</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+            </TableHeader>
+            <TableBody>
+              {(auditData?.data ?? []).map(
+                (log: { id: string; createdAt: string; user?: { name: string } | null; action: string; entity: string; details?: string | null }) => (
+                  <TableRow key={log.id}>
+                    <TableCell className="text-xs">{formatDateTime(log.createdAt)}</TableCell>
+                    <TableCell className="text-xs font-medium">{log.user?.name ?? "System"}</TableCell>
+                    <TableCell className="font-mono text-xs">{log.action}</TableCell>
+                    <TableCell className="text-xs">{log.entity}</TableCell>
+                    <TableCell className="max-w-xs truncate font-mono text-[11px] text-muted-foreground" dir="ltr">
+                      {log.details ?? "—"}
+                    </TableCell>
+                  </TableRow>
+                )
+              )}
+              {(!auditData?.data || auditData.data.length === 0) && (
+                <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
+              )}
+            </TableBody>
+          </Table>
+          <Pagination
+            page={auditData?.page ?? 1}
+            totalPages={auditData?.totalPages ?? 1}
+            total={auditData?.total}
+            onPageChange={setAuditPage}
+          />
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogHeader>
@@ -171,6 +240,22 @@ export default function UsersPage() {
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit">{t("common.create")}</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      <Dialog open={!!resetUser} onOpenChange={(o) => !o && setResetUser(null)}>
+        <DialogHeader>
+          <DialogTitle>{t("settings.changePassword")} — {resetUser?.name}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={handleAdminResetPassword} className="space-y-3">
+          <div className="space-y-1">
+            <Label>{t("settings.newPassword")} *</Label>
+            <Input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={6} />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setResetUser(null)}>{t("common.cancel")}</Button>
+            <Button type="submit">{t("common.save")}</Button>
           </DialogFooter>
         </form>
       </Dialog>

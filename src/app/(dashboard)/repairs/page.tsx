@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileText, Plus, Search, Trash2 } from "lucide-react";
+import { ArrowRightCircle, FileText, LayoutGrid, List, Plus, Search, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -9,11 +9,15 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
+import { Pagination } from "@/components/ui/pagination";
 import { PriorityBadge, RepairStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
-import { DEVICE_TYPES, REPAIR_PRIORITIES, REPAIR_STATUSES } from "@/lib/constants";
+import { DEVICE_TYPES, REPAIR_PRIORITIES, REPAIR_STATUSES, STATUS_TRANSITIONS, normalizeStatus, type RepairStatus } from "@/lib/constants";
 import { formatDate } from "@/lib/utils";
+
+const KANBAN_COLUMNS: RepairStatus[] = ["RECEIVED", "DIAGNOSED", "IN_REPAIR", "WAITING_PARTS", "READY"];
 
 interface RepairRow {
   id: string;
@@ -29,31 +33,55 @@ interface RepairRow {
   assignedTo: { name: string } | null;
 }
 
+const EMPTY_FORM = {
+  customerId: "",
+  deviceType: "phone",
+  brand: "",
+  model: "",
+  serial: "",
+  passcode: "",
+  accessories: "",
+  conditionNotes: "",
+  issue: "",
+  priority: "MEDIUM",
+  assignedToId: "",
+  estimatedCost: "0",
+  deposit: "0",
+  warrantyDays: "30",
+  dueDate: "",
+};
+
 export default function RepairsPage() {
   const { t } = useTranslation();
+  const canCreate = usePermission("repairs.create");
+  const canStatus = usePermission("repairs.status");
+  const canDelete = usePermission("repairs.delete");
   const queryClient = useQueryClient();
+
+  const [viewMode, setViewMode] = useState<"table" | "kanban">("table");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
+  const [priority, setPriority] = useState("");
+  const [page, setPage] = useState(1);
+
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [form, setForm] = useState({
-    customerId: "",
-    deviceType: "phone",
-    brand: "",
-    model: "",
-    serial: "",
-    issue: "",
-    priority: "MEDIUM",
-    assignedToId: "",
-    estimatedCost: "0",
-    deposit: "0",
-    dueDate: "",
-  });
+  const [form, setForm] = useState(EMPTY_FORM);
+
+  // Quick-add customer inside New Repair modal
+  const [quickCustOpen, setQuickCustOpen] = useState(false);
+  const [quickCust, setQuickCust] = useState({ name: "", phone: "" });
 
   const { data, isLoading } = useQuery({
-    queryKey: ["repairs", search, status],
+    queryKey: ["repairs", search, status, priority, page, viewMode],
     queryFn: async () => {
-      const params = new URLSearchParams({ search, status });
+      const params = new URLSearchParams({
+        search,
+        status: viewMode === "kanban" ? "" : status,
+        priority,
+        page: viewMode === "kanban" ? "1" : String(page),
+        limit: viewMode === "kanban" ? "100" : "20",
+      });
       const res = await fetch(`/api/repairs?${params}`);
       if (!res.ok) throw new Error("failed");
       return res.json();
@@ -74,6 +102,25 @@ export default function RepairsPage() {
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
   ) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
+  async function handleQuickCustomer() {
+    if (!quickCust.name.trim() || !quickCust.phone.trim()) return;
+    const res = await fetch("/api/customers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(quickCust),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
+      return;
+    }
+    toast.success(t("common.saved"));
+    await queryClient.invalidateQueries({ queryKey: ["customers-list"] });
+    setForm((f) => ({ ...f, customerId: d.customer.id }));
+    setQuickCust({ name: "", phone: "" });
+    setQuickCustOpen(false);
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     const res = await fetch("/api/repairs", {
@@ -83,6 +130,7 @@ export default function RepairsPage() {
         ...form,
         estimatedCost: Number(form.estimatedCost) || 0,
         deposit: Number(form.deposit) || 0,
+        warrantyDays: Number(form.warrantyDays) || 0,
         assignedToId: form.assignedToId || null,
         dueDate: form.dueDate || null,
       }),
@@ -94,7 +142,23 @@ export default function RepairsPage() {
     }
     toast.success(t("common.saved"));
     setDialogOpen(false);
-    setForm({ customerId: "", deviceType: "phone", brand: "", model: "", serial: "", issue: "", priority: "MEDIUM", assignedToId: "", estimatedCost: "0", deposit: "0", dueDate: "" });
+    setForm(EMPTY_FORM);
+    queryClient.invalidateQueries({ queryKey: ["repairs"] });
+  }
+
+  async function handleQuickAdvance(r: RepairRow) {
+    const next = STATUS_TRANSITIONS[normalizeStatus(r.status)]?.find((s) => s !== "CANCELLED");
+    if (!next) return;
+    const res = await fetch(`/api/repairs/${r.id}/status`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: next }),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    toast.success(`${r.ticketNumber} → ${t(`status.${next}`)}`);
     queryClient.invalidateQueries({ queryKey: ["repairs"] });
   }
 
@@ -118,10 +182,32 @@ export default function RepairsPage() {
         title={t("repairs.title")}
         description={t("repairs.subtitle")}
         action={
-          <Button onClick={() => setDialogOpen(true)}>
-            <Plus className="size-4" />
-            {t("repairs.new")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="flex rounded-lg border p-0.5">
+              <Button
+                size="sm"
+                variant={viewMode === "table" ? "default" : "ghost"}
+                onClick={() => setViewMode("table")}
+                title={t("repairs.viewTable")}
+              >
+                <List className="size-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant={viewMode === "kanban" ? "default" : "ghost"}
+                onClick={() => setViewMode("kanban")}
+                title={t("repairs.viewKanban")}
+              >
+                <LayoutGrid className="size-4" />
+              </Button>
+            </div>
+            {canCreate && (
+              <Button onClick={() => setDialogOpen(true)}>
+                <Plus className="size-4" />
+                {t("repairs.new")}
+              </Button>
+            )}
+          </div>
         }
       />
 
@@ -131,14 +217,25 @@ export default function RepairsPage() {
           <Input
             placeholder={t("common.search")}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             className="ps-9"
           />
         </div>
-        <Select value={status} onChange={(e) => setStatus(e.target.value)} className="sm:w-48">
-          <option value="">{t("common.all")}</option>
-          {REPAIR_STATUSES.map((s) => (
-            <option key={s} value={s}>{t(`status.${s}`)}</option>
+        {viewMode === "table" && (
+          <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="sm:w-44">
+            <option value="">{t("common.all")}</option>
+            {REPAIR_STATUSES.map((s) => (
+              <option key={s} value={s}>{t(`status.${s}`)}</option>
+            ))}
+          </Select>
+        )}
+        <Select value={priority} onChange={(e) => { setPriority(e.target.value); setPage(1); }} className="sm:w-36">
+          <option value="">{t("common.priority")}</option>
+          {REPAIR_PRIORITIES.map((p) => (
+            <option key={p} value={p}>{t(`priority.${p}`)}</option>
           ))}
         </Select>
       </div>
@@ -147,54 +244,110 @@ export default function RepairsPage() {
         <Skeleton className="h-64" />
       ) : repairs.length === 0 ? (
         <EmptyState icon={<FileText className="size-10" />} title={t("repairs.noRepairs")} />
+      ) : viewMode === "kanban" ? (
+        <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+          {KANBAN_COLUMNS.map((col) => {
+            const colItems = repairs.filter((r) => normalizeStatus(r.status) === col);
+            return (
+              <div key={col} className="flex flex-col rounded-xl border bg-muted/30 p-3">
+                <div className="mb-3 flex items-center justify-between">
+                  <RepairStatusBadge status={col} />
+                  <span className="text-xs font-bold text-muted-foreground">{colItems.length}</span>
+                </div>
+                <div className="space-y-2.5">
+                  {colItems.map((r) => {
+                    const nextStatus = STATUS_TRANSITIONS[normalizeStatus(r.status)]?.find((s) => s !== "CANCELLED");
+                    return (
+                      <div key={r.id} className="rounded-lg border bg-card p-3 shadow-xs space-y-2">
+                        <div className="flex items-center justify-between gap-1">
+                          <Link href={`/repairs/${r.id}`} className="font-mono text-xs font-bold text-primary hover:underline" dir="ltr">
+                            {r.ticketNumber}
+                          </Link>
+                          <PriorityBadge priority={r.priority} />
+                        </div>
+                        <p className="text-xs font-semibold truncate">{r.brand} {r.model}</p>
+                        <p className="text-xs text-muted-foreground truncate">{r.customer.name}</p>
+                        <p className="line-clamp-2 text-[11px] text-muted-foreground">{r.issue}</p>
+                        {canStatus && nextStatus && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="w-full h-7 text-xs"
+                            onClick={() => handleQuickAdvance(r)}
+                          >
+                            <ArrowRightCircle className="size-3.5" />
+                            {t(`status.${nextStatus}`)}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {colItems.length === 0 && (
+                    <p className="py-6 text-center text-xs text-muted-foreground">—</p>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("repairs.ticket")}</TableHead>
-              <TableHead>{t("repairs.customer")}</TableHead>
-              <TableHead>{t("repairs.device")}</TableHead>
-              <TableHead>{t("common.status")}</TableHead>
-              <TableHead>{t("common.priority")}</TableHead>
-              <TableHead>{t("repairs.assigned")}</TableHead>
-              <TableHead>{t("common.date")}</TableHead>
-              <TableHead>{t("common.actions")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {repairs.map((r) => (
-              <TableRow key={r.id}>
-                <TableCell>
-                  <Link href={`/repairs/${r.id}`} className="font-mono text-xs font-semibold text-primary hover:underline">
-                    {r.ticketNumber}
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  <div className="leading-tight">
-                    <p className="font-medium text-xs">{r.customer.name}</p>
-                    <p className="text-xs text-muted-foreground" dir="ltr">{r.customer.phone}</p>
-                  </div>
-                </TableCell>
-                <TableCell className="text-xs">
-                  {t(`device.${r.deviceType}`)} — {r.brand} {r.model}
-                </TableCell>
-                <TableCell>
-                  <RepairStatusBadge status={r.status} />
-                </TableCell>
-                <TableCell>
-                  <PriorityBadge priority={r.priority} />
-                </TableCell>
-                <TableCell className="text-xs">{r.assignedTo?.name ?? t("repairs.unassigned")}</TableCell>
-                <TableCell className="text-xs">{formatDate(r.createdAt)}</TableCell>
-                <TableCell>
-                  <Button size="icon-sm" variant="ghost" onClick={() => setDeleteId(r.id)}>
-                    <Trash2 className="size-4 text-destructive" />
-                  </Button>
-                </TableCell>
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t("repairs.ticket")}</TableHead>
+                <TableHead>{t("repairs.customer")}</TableHead>
+                <TableHead>{t("repairs.device")}</TableHead>
+                <TableHead>{t("common.status")}</TableHead>
+                <TableHead>{t("common.priority")}</TableHead>
+                <TableHead>{t("repairs.assigned")}</TableHead>
+                <TableHead>{t("common.date")}</TableHead>
+                {canDelete && <TableHead>{t("common.actions")}</TableHead>}
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {repairs.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell>
+                    <Link href={`/repairs/${r.id}`} className="font-mono text-xs font-semibold text-primary hover:underline">
+                      {r.ticketNumber}
+                    </Link>
+                  </TableCell>
+                  <TableCell>
+                    <div className="leading-tight">
+                      <p className="font-medium text-xs">{r.customer.name}</p>
+                      <p className="text-xs text-muted-foreground" dir="ltr">{r.customer.phone}</p>
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {t(`device.${r.deviceType}`)} — {r.brand} {r.model}
+                  </TableCell>
+                  <TableCell>
+                    <RepairStatusBadge status={r.status} />
+                  </TableCell>
+                  <TableCell>
+                    <PriorityBadge priority={r.priority} />
+                  </TableCell>
+                  <TableCell className="text-xs">{r.assignedTo?.name ?? t("repairs.unassigned")}</TableCell>
+                  <TableCell className="text-xs">{formatDate(r.createdAt)}</TableCell>
+                  {canDelete && (
+                    <TableCell>
+                      <Button size="icon-sm" variant="ghost" onClick={() => setDeleteId(r.id)}>
+                        <Trash2 className="size-4 text-destructive" />
+                      </Button>
+                    </TableCell>
+                  )}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <Pagination
+            page={data?.page ?? 1}
+            totalPages={data?.totalPages ?? 1}
+            total={data?.total}
+            onPageChange={setPage}
+          />
+        </>
       )}
 
       {/* Create dialog */}
@@ -205,7 +358,37 @@ export default function RepairsPage() {
         </DialogHeader>
         <form onSubmit={handleCreate} className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1 sm:col-span-2">
-            <Label>{t("repairs.customer")} *</Label>
+            <div className="flex items-center justify-between">
+              <Label>{t("repairs.customer")} *</Label>
+              <button
+                type="button"
+                onClick={() => setQuickCustOpen((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline cursor-pointer"
+              >
+                <UserPlus className="size-3.5" />
+                {t("customers.new")}
+              </button>
+            </div>
+            {quickCustOpen && (
+              <div className="mb-2 grid grid-cols-12 gap-2 rounded-lg border bg-muted/40 p-2">
+                <Input
+                  className="col-span-5"
+                  placeholder={t("common.name")}
+                  value={quickCust.name}
+                  onChange={(e) => setQuickCust((c) => ({ ...c, name: e.target.value }))}
+                />
+                <Input
+                  className="col-span-5"
+                  placeholder={t("common.phone")}
+                  dir="ltr"
+                  value={quickCust.phone}
+                  onChange={(e) => setQuickCust((c) => ({ ...c, phone: e.target.value }))}
+                />
+                <Button type="button" size="sm" className="col-span-2" onClick={handleQuickCustomer}>
+                  {t("common.add")}
+                </Button>
+              </div>
+            )}
             <Select value={form.customerId} onChange={set("customerId")} required>
               <option value="">{t("repairs.selectCustomer")}</option>
               {(customersData?.data ?? []).map((c: { id: string; name: string; phone: string }) => (
@@ -237,9 +420,25 @@ export default function RepairsPage() {
             <Label>{t("repairs.model")}</Label>
             <Input value={form.model} onChange={set("model")} placeholder="Galaxy A55" />
           </div>
-          <div className="space-y-1 sm:col-span-2">
+          <div className="space-y-1">
             <Label>{t("repairs.serial")}</Label>
             <Input value={form.serial} onChange={set("serial")} dir="ltr" />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("repairs.passcode")}</Label>
+            <Input value={form.passcode} onChange={set("passcode")} dir="ltr" placeholder="PIN / Pattern" />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("repairs.accessories")}</Label>
+            <Input value={form.accessories} onChange={set("accessories")} placeholder="SIM, SD, Case..." />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("repairs.warrantyDays")}</Label>
+            <Input type="number" min="0" value={form.warrantyDays} onChange={set("warrantyDays")} />
+          </div>
+          <div className="space-y-1 sm:col-span-2">
+            <Label>{t("repairs.conditionNotes")}</Label>
+            <Input value={form.conditionNotes} onChange={set("conditionNotes")} />
           </div>
           <div className="space-y-1 sm:col-span-2">
             <Label>{t("repairs.issue")} *</Label>
@@ -273,7 +472,6 @@ export default function RepairsPage() {
         </form>
       </Dialog>
 
-      {/* Delete confirm */}
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>
         <DialogHeader>
           <DialogTitle>{t("common.confirmDelete")}</DialogTitle>

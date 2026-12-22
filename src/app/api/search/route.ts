@@ -1,0 +1,75 @@
+import { NextRequest } from "next/server";
+import { isAuthResponse, ok, requireAuth } from "@/lib/api-helpers";
+import { prisma } from "@/lib/prisma";
+import { hasPermission } from "@/lib/rbac";
+
+export async function GET(req: NextRequest) {
+  const auth = await requireAuth();
+  if (isAuthResponse(auth)) return auth;
+
+  const { searchParams } = new URL(req.url);
+  const q = (searchParams.get("q") ?? "").trim();
+  if (q.length < 2) {
+    return ok({ repairs: [], customers: [], products: [], sales: [], serials: [] });
+  }
+
+  const [repairs, customers, products, sales, serials] = await Promise.all([
+    hasPermission(auth.role, "repairs.view")
+      ? prisma.repair.findMany({
+          where: {
+            OR: [
+              { ticketNumber: { contains: q } },
+              { brand: { contains: q } },
+              { model: { contains: q } },
+              { serial: { contains: q } },
+              { customer: { name: { contains: q } } },
+              { customer: { phone: { contains: q } } },
+            ],
+          },
+          include: { customer: { select: { name: true, phone: true } } },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        })
+      : [],
+    hasPermission(auth.role, "customers.view")
+      ? prisma.customer.findMany({
+          where: {
+            OR: [{ name: { contains: q } }, { phone: { contains: q } }, { email: { contains: q } }],
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        })
+      : [],
+    hasPermission(auth.role, "inventory.view")
+      ? prisma.product.findMany({
+          where: {
+            OR: [{ name: { contains: q } }, { sku: { contains: q } }, { brand: { contains: q } }],
+          },
+          orderBy: { updatedAt: "desc" },
+          take: 5,
+        })
+      : [],
+    hasPermission(auth.role, "sales.view")
+      ? prisma.sale.findMany({
+          where: {
+            OR: [{ invoiceNumber: { contains: q } }, { customer: { name: { contains: q } } }],
+          },
+          include: { customer: { select: { name: true } } },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        })
+      : [],
+    hasPermission(auth.role, "inventory.view")
+      ? prisma.serializedItem.findMany({
+          where: { imei: { contains: q } },
+          include: {
+            product: { select: { id: true, name: true, sku: true } },
+            sale: { select: { invoiceNumber: true, createdAt: true } },
+          },
+          take: 5,
+        })
+      : [],
+  ]);
+
+  return ok({ repairs, customers, products, sales, serials });
+}
