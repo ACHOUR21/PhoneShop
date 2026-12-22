@@ -257,6 +257,7 @@ model Supplier {
   updatedAt DateTime @updatedAt
 
   purchaseOrders PurchaseOrder[]
+  payments       SupplierPayment[]
 }
 
 model PurchaseOrder {
