@@ -6,6 +6,8 @@ import {
   CreditCard,
   Lock,
   Minus,
+  PauseCircle,
+  PlayCircle,
   Plus,
   Printer,
   RotateCcw,
@@ -13,6 +15,7 @@ import {
   ShoppingCart,
   Trash2,
   Unlock,
+  UserPlus,
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -26,6 +29,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { SaleStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
+import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
 import { PAYMENT_METHODS, SALE_STATUSES } from "@/lib/constants";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
@@ -47,6 +51,27 @@ interface CartItem {
   imei?: string;
 }
 
+interface ParkedCart {
+  id: string;
+  label: string;
+  savedAt: string;
+  customerId: string;
+  discount: string;
+  cart: CartItem[];
+}
+
+const PARKED_KEY = "phoneshop_parked_carts";
+
+function loadParkedCarts(): ParkedCart[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(PARKED_KEY);
+    return raw ? (JSON.parse(raw) as ParkedCart[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 interface SaleRow {
   id: string;
   invoiceNumber: string;
@@ -65,6 +90,7 @@ interface SaleRow {
 
 export default function SalesPage() {
   const { t } = useTranslation();
+  const { defaultTaxRate } = useShopSettings();
   const canCreate = usePermission("sales.create");
   const canRefund = usePermission("sales.refund");
   const queryClient = useQueryClient();
@@ -74,13 +100,17 @@ export default function SalesPage() {
   const [barcode, setBarcode] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [discount, setDiscount] = useState("0");
-  const [taxRate, setTaxRate] = useState("0");
+  const [taxRateOverride, setTaxRateOverride] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [amountPaid, setAmountPaid] = useState("");
 
-  // Custom item modal
+  // Custom item, quick customer & parked carts modals
   const [customOpen, setCustomOpen] = useState(false);
   const [customItem, setCustomItem] = useState({ name: "", unitPrice: "", quantity: "1" });
+  const [quickCustOpen, setQuickCustOpen] = useState(false);
+  const [quickCust, setQuickCust] = useState({ name: "", phone: "", city: "" });
+  const [parkedCarts, setParkedCarts] = useState<ParkedCart[]>(() => loadParkedCarts());
+  const [parkedOpen, setParkedOpen] = useState(false);
 
   // Sales list filters & modals
   const [salesSearch, setSalesSearch] = useState("");
@@ -132,6 +162,7 @@ export default function SalesPage() {
   const products: Product[] = productsData?.data ?? [];
   const sales: SaleRow[] = salesData?.data ?? [];
   const activeShift = shiftData?.activeShift ?? null;
+  const taxRate = taxRateOverride ?? String(defaultTaxRate);
 
   const subtotal = cart.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
   const discountNum = Number(discount) || 0;
@@ -141,35 +172,148 @@ export default function SalesPage() {
   const change = Math.max(0, paid - total);
   const remainingDue = Math.max(0, total - paid);
 
-  function addToCart(p: Product) {
+  function persistParked(next: ParkedCart[]) {
+    setParkedCarts(next);
+    try {
+      localStorage.setItem(PARKED_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+
+  function parkCurrentCart() {
+    if (cart.length === 0) return;
+    const cust = (customersData?.data ?? []).find((c: { id: string; name: string }) => c.id === customerId);
+    const entry: ParkedCart = {
+      id: `${Date.now()}`,
+      label: cust?.name || `${cart[0].name}${cart.length > 1 ? ` +${cart.length - 1}` : ""}`,
+      savedAt: new Date().toISOString(),
+      customerId,
+      discount,
+      cart,
+    };
+    persistParked([entry, ...parkedCarts].slice(0, 10));
+    setCart([]);
+    setCustomerId("");
+    setDiscount("0");
+    setAmountPaid("");
+    toast.success(t("sales.cartHeld"));
+  }
+
+  function resumeParkedCart(p: ParkedCart) {
+    setCart(p.cart);
+    setCustomerId(p.customerId);
+    setDiscount(p.discount);
+    persistParked(parkedCarts.filter((x) => x.id !== p.id));
+    setParkedOpen(false);
+  }
+
+  function removeParkedCart(id: string) {
+    persistParked(parkedCarts.filter((x) => x.id !== id));
+  }
+
+  function addToCart(p: Product, imei?: string) {
     if (p.quantity <= 0) {
       toast.error(t("inventory.outOfStock"));
       return;
     }
     setCart((prev) => {
-      const existing = prev.find((i) => i.productId === p.id);
+      if (imei) {
+        if (prev.some((i) => i.imei === imei)) {
+          toast.error(t("sales.imeiInCart"));
+          return prev;
+        }
+        return [...prev, { productId: p.id, name: p.name, quantity: 1, unitPrice: p.sellPrice, maxStock: p.quantity, imei }];
+      }
+      const existing = prev.find((i) => i.productId === p.id && !i.imei);
       if (existing) {
         if (existing.quantity + 1 > p.quantity) {
           toast.error(t("inventory.outOfStock"));
           return prev;
         }
-        return prev.map((i) => (i.productId === p.id ? { ...i, quantity: i.quantity + 1, maxStock: p.quantity } : i));
+        return prev.map((i) =>
+          i.productId === p.id && !i.imei ? { ...i, quantity: i.quantity + 1, maxStock: p.quantity } : i
+        );
       }
       return [...prev, { productId: p.id, name: p.name, quantity: 1, unitPrice: p.sellPrice, maxStock: p.quantity }];
     });
   }
 
-  function handleBarcodeScan(e: React.FormEvent) {
+  async function handleBarcodeScan(e: React.FormEvent) {
     e.preventDefault();
-    const code = barcode.trim().toLowerCase();
+    const raw = barcode.trim();
+    const code = raw.toLowerCase();
     if (!code) return;
+
+    // 1. Check currently loaded products by exact SKU or name
     const match = products.find((p) => p.sku.toLowerCase() === code || p.name.toLowerCase() === code);
-    if (!match) {
-      toast.error(t("common.noResults"), { description: barcode });
+    if (match) {
+      addToCart(match);
+      setBarcode("");
       return;
     }
-    addToCart(match);
-    setBarcode("");
+
+    // 2. Check serialized IMEI inventory (e.g. phones & trade-in devices)
+    try {
+      const serialRes = await fetch(`/api/serials/lookup?imei=${encodeURIComponent(raw)}`);
+      if (serialRes.ok) {
+        const sd = await serialRes.json();
+        const ser = sd.serial;
+        if (ser && ser.product) {
+          if (ser.status !== "IN_STOCK") {
+            toast.error(t("inventory.outOfStock"), { description: `${ser.imei} (${ser.status})` });
+            return;
+          }
+          addToCart(
+            {
+              id: ser.product.id,
+              sku: ser.product.sku,
+              name: ser.product.name,
+              sellPrice: ser.product.sellPrice,
+              quantity: Math.max(1, Number(ser.product.quantity ?? 1)),
+            },
+            ser.imei
+          );
+          setBarcode("");
+          return;
+        }
+      }
+
+      // 3. Fallback search across all products on server
+      const prodRes = await fetch(`/api/products?search=${encodeURIComponent(raw)}&limit=5`);
+      if (prodRes.ok) {
+        const pd = await prodRes.json();
+        const exact = (pd.data ?? []).find((p: Product) => p.sku.toLowerCase() === code);
+        if (exact) {
+          addToCart(exact);
+          setBarcode("");
+          return;
+        }
+      }
+    } catch {
+      // fall through to noResults toast
+    }
+
+    toast.error(t("common.noResults"), { description: barcode });
+  }
+
+  async function handleQuickCustomer(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/customers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(quickCust),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
+      return;
+    }
+    toast.success(t("common.saved"));
+    await queryClient.invalidateQueries({ queryKey: ["customers-list"] });
+    if (d.customer?.id) setCustomerId(d.customer.id);
+    setQuickCust({ name: "", phone: "", city: "" });
+    setQuickCustOpen(false);
   }
 
   function addCustomItem(e: React.FormEvent) {
@@ -388,21 +532,40 @@ export default function SalesPage() {
 
           {/* Cart */}
           <Card className="lg:col-span-2">
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between gap-2">
               <CardTitle className="flex items-center gap-2">
                 <ShoppingCart className="size-4" />
                 {t("sales.items")} ({cart.reduce((s, i) => s + i.quantity, 0)})
               </CardTitle>
+              <div className="flex items-center gap-1">
+                {cart.length > 0 && (
+                  <Button size="sm" variant="outline" onClick={parkCurrentCart} title={t("sales.holdCart")}>
+                    <PauseCircle className="size-4" />
+                    <span className="hidden sm:inline">{t("sales.holdCart")}</span>
+                  </Button>
+                )}
+                {parkedCarts.length > 0 && (
+                  <Button size="sm" variant="secondary" onClick={() => setParkedOpen(true)}>
+                    <PlayCircle className="size-4" />
+                    {t("sales.heldCarts")} ({parkedCarts.length})
+                  </Button>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="space-y-1">
                 <Label>{t("repairs.customer")} ({t("common.optional")})</Label>
-                <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-                  <option value="">—</option>
-                  {(customersData?.data ?? []).map((c: { id: string; name: string; phone: string }) => (
-                    <option key={c.id} value={c.id}>{c.name} — {c.phone}</option>
-                  ))}
-                </Select>
+                <div className="flex gap-1.5">
+                  <Select value={customerId} onChange={(e) => setCustomerId(e.target.value)} className="flex-1">
+                    <option value="">—</option>
+                    {(customersData?.data ?? []).map((c: { id: string; name: string; phone: string }) => (
+                      <option key={c.id} value={c.id}>{c.name} — {c.phone}</option>
+                    ))}
+                  </Select>
+                  <Button type="button" size="icon" variant="outline" title={t("customers.new")} onClick={() => setQuickCustOpen(true)}>
+                    <UserPlus className="size-4" />
+                  </Button>
+                </div>
               </div>
 
               <div className="max-h-52 space-y-2 overflow-y-auto">
@@ -446,7 +609,7 @@ export default function SalesPage() {
                 </div>
                 <div className="space-y-1">
                   <Label>{t("common.tax")} (%)</Label>
-                  <Input type="number" min="0" max="100" value={taxRate} onChange={(e) => setTaxRate(e.target.value)} />
+                  <Input type="number" min="0" max="100" value={taxRate} onChange={(e) => setTaxRateOverride(e.target.value)} />
                 </div>
                 <div className="space-y-1">
                   <Label>{t("sales.paymentMethod")}</Label>
@@ -696,6 +859,65 @@ export default function SalesPage() {
             <Button type="submit">{t("common.save")}</Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      {/* Quick-add customer dialog */}
+      <Dialog open={quickCustOpen} onOpenChange={setQuickCustOpen}>
+        <DialogHeader>
+          <DialogTitle>{t("customers.new")}</DialogTitle>
+        </DialogHeader>
+        <form onSubmit={handleQuickCustomer} className="space-y-3">
+          <div className="space-y-1">
+            <Label>{t("common.name")} *</Label>
+            <Input value={quickCust.name} onChange={(e) => setQuickCust((c) => ({ ...c, name: e.target.value }))} required />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-1">
+              <Label>{t("common.phone")} *</Label>
+              <Input value={quickCust.phone} onChange={(e) => setQuickCust((c) => ({ ...c, phone: e.target.value }))} dir="ltr" required />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("common.city")}</Label>
+              <Input value={quickCust.city} onChange={(e) => setQuickCust((c) => ({ ...c, city: e.target.value }))} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setQuickCustOpen(false)}>{t("common.cancel")}</Button>
+            <Button type="submit">{t("common.create")}</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+
+      {/* Held / Parked Carts dialog */}
+      <Dialog open={parkedOpen} onOpenChange={setParkedOpen}>
+        <DialogHeader>
+          <DialogTitle>{t("sales.heldCarts")} ({parkedCarts.length})</DialogTitle>
+        </DialogHeader>
+        <div className="max-h-72 space-y-2 overflow-y-auto text-sm">
+          {parkedCarts.map((p) => {
+            const sum = p.cart.reduce((s, it) => s + it.quantity * it.unitPrice, 0);
+            return (
+              <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border p-2.5">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{p.label}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {p.cart.reduce((s, it) => s + it.quantity, 0)} × — {formatCurrency(sum)} — {formatDateTime(p.savedAt)}
+                  </p>
+                </div>
+                <div className="flex shrink-0 gap-1">
+                  <Button size="sm" onClick={() => resumeParkedCart(p)}>
+                    <PlayCircle className="size-3.5" />
+                    {t("sales.resumeCart")}
+                  </Button>
+                  <Button size="icon-sm" variant="ghost" onClick={() => removeParkedCart(p.id)}>
+                    <Trash2 className="size-3.5 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+          {parkedCarts.length === 0 && <p className="py-6 text-center text-muted-foreground">{t("common.noResults")}</p>}
+        </div>
       </Dialog>
     </div>
   );

@@ -44,7 +44,9 @@ describe("TOTP", () => {
 
 describe("CSV export", () => {
   it("exports 6 modules", () => {
-    expect(EXPORT_MODULES).toHaveLength(6);
+    expect(EXPORT_MODULES).toHaveLength(8);
+    expect(EXPORT_MODULES).toContain("trade-ins");
+    expect(EXPORT_MODULES).toContain("suppliers");
   });
 
   it("converts rows to CSV with headers", () => {

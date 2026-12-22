@@ -43,6 +43,7 @@ export default function DashboardPage() {
       warrantyUntil?: string;
     } | null;
     repairs: { id: string; ticketNumber: string; brand: string; model: string; status: string; createdAt: string }[];
+    tradeIns?: { id: string; referenceNumber: string; brand: string; model: string; sellerName: string; buyPrice: number; createdAt: string }[];
   } | null>(null);
 
   async function handleImeiLookup(e: React.FormEvent) {
@@ -321,7 +322,7 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 sm:grid-cols-3">
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           title={t("reports.cogs")}
           value={formatCurrency(data.cogsMonth ?? 0)}
@@ -339,7 +340,44 @@ export default function DashboardPage() {
           icon={<Wallet className="size-4" />}
           trend={(data.profit ?? 0) >= 0 ? "up" : "down"}
         />
+        <StatCard
+          title={t("suppliers.balance")}
+          value={formatCurrency(data.supplierPayables ?? 0)}
+          icon={<Clock className="size-4" />}
+          trend={(data.supplierPayables ?? 0) > 0 ? "down" : "neutral"}
+        />
       </div>
+
+      {(data.pendingQuotes?.length ?? 0) > 0 && (
+        <Card className="mt-4 border-primary/40">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="flex items-center gap-2 text-base text-primary">
+              <Wrench className="size-4" />
+              {t("quote.PENDING")} ({data.pendingQuotes.length})
+            </CardTitle>
+            <Link href="/repairs" className="text-xs text-primary hover:underline">
+              {t("dashboard.viewAll")}
+            </Link>
+          </CardHeader>
+          <CardContent className="grid gap-2 sm:grid-cols-2 text-sm">
+            {data.pendingQuotes.map(
+              (r: { id: string; ticketNumber: string; brand: string; model: string; estimatedCost: number; customer?: { name: string } }) => (
+                <Link
+                  key={r.id}
+                  href={`/repairs/${r.id}`}
+                  className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent/50"
+                >
+                  <div>
+                    <span className="font-mono text-xs font-semibold text-primary" dir="ltr">{r.ticketNumber}</span>
+                    <span className="ms-2 text-xs">{r.brand} {r.model} — {r.customer?.name}</span>
+                  </div>
+                  <Badge variant="warning">{formatCurrency(r.estimatedCost)}</Badge>
+                </Link>
+              )
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* IMEI / Warranty Lookup dialog */}
       <Dialog open={imeiOpen} onOpenChange={setImeiOpen}>
@@ -382,6 +420,25 @@ export default function DashboardPage() {
                     {imeiResult.serial.sale.customer ? ` (${imeiResult.serial.sale.customer.name})` : ""}
                   </p>
                 )}
+              </div>
+            )}
+            {(imeiResult.tradeIns?.length ?? 0) > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-muted-foreground">{t("nav.tradeIns")}</p>
+                {(imeiResult.tradeIns ?? []).map((ti) => (
+                  <Link
+                    key={ti.id}
+                    href="/trade-ins"
+                    onClick={() => setImeiOpen(false)}
+                    className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent"
+                  >
+                    <div>
+                      <span className="font-mono text-xs text-primary" dir="ltr">{ti.referenceNumber}</span>
+                      <span className="ms-2 text-xs">{ti.brand} {ti.model} — {ti.sellerName}</span>
+                    </div>
+                    <Badge variant="secondary">{formatCurrency(ti.buyPrice)}</Badge>
+                  </Link>
+                ))}
               </div>
             )}
             {imeiResult.repairs.length > 0 && (

@@ -61,15 +61,27 @@ export async function GET() {
     }),
   ]);
 
-  const overdueRepairs = await prisma.repair.findMany({
-    where: {
-      dueDate: { lt: now },
-      status: { notIn: ["DELIVERED", "CANCELLED"] },
-    },
-    include: { customer: { select: { name: true, phone: true } } },
-    orderBy: { dueDate: "asc" },
-    take: 5,
-  });
+  const [overdueRepairs, pendingQuotes, supplierAgg] = await Promise.all([
+    prisma.repair.findMany({
+      where: {
+        dueDate: { lt: now },
+        status: { notIn: ["DELIVERED", "CANCELLED"] },
+      },
+      include: { customer: { select: { name: true, phone: true } } },
+      orderBy: { dueDate: "asc" },
+      take: 5,
+    }),
+    prisma.repair.findMany({
+      where: {
+        quoteStatus: "PENDING",
+        status: { notIn: ["DELIVERED", "CANCELLED"] },
+      },
+      include: { customer: { select: { name: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 5,
+    }),
+    prisma.supplier.aggregate({ _sum: { balance: true } }),
+  ]);
 
   // POS sales revenue + COGS
   let posRevenueMonth = 0;
@@ -123,12 +135,14 @@ export async function GET() {
     todaySales: salesToday._sum.total ?? 0,
     expensesMonth: expenses,
     profit,
+    supplierPayables: supplierAgg._sum.balance ?? 0,
     activeRepairs,
     pendingPickup,
     totalCustomers,
     lowStockCount: lowStockItems.length,
     lowStockItems: lowStockItems.slice(0, 5),
     overdueRepairs,
+    pendingQuotes,
     revenueByDay: days,
     repairsByStatus: repairsByStatusRaw.map((r) => ({ status: r.status, count: r._count.status })),
     recentRepairs,

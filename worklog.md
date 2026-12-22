@@ -70,3 +70,13 @@ Work Log:
 - Technician Commissions: Added User.commissionRate (%), inline commission editing in /users, and laborProfit + commissionEarned calculation in /api/reports/summary and /reports.
 - Supplier Payments Ledger: Added SupplierPayment model, auto-incrementing Supplier.balance on PO receipt, /api/suppliers/[id]/payments ledger API, and balance + payments modal in /suppliers.
 - Trilingual Parity & Tests: Added all Wave 3 ar/en/fr keys and expanded Vitest integration tests covering all new workflows.
+---
+Task ID: v0.4-wave4
+Agent: Antigravity
+Task: Print Isolation, POS Power Upgrades, Full IMEI Provenance, Search, Dashboard Alerts & Backup v0.4
+
+Work Log:
+- Print Isolation: Enhanced globals.css and Dialog component with data-dialog-overlay/content print rules so thermal stickers, POS receipts, and buyback agreements print cleanly without backdrop or sidebar bleed.
+- POS Power Upgrades: Upgraded /sales barcode scanner to resolve IN_STOCK IMEIs via /api/serials/lookup and pre-attach IMEI to cart, added Hold/Resume Parked Carts (localStorage), Quick-Add Customer modal, and automatic default TVA tax rate from Shop Settings.
+- IMEI Provenance & Global Search: Added Trade-In buyback provenance + product quantity to /api/serials/lookup and Dashboard IMEI modal; expanded /api/search and Ctrl+K CommandSearch to index trade-ins and suppliers.
+- Dashboard, Backup & CSV Exports: Added Pending Quotes alert card and Supplier Payables KPI to /api/dashboard/stats & /dashboard; upgraded /api/backup to v0.4.0 including all new tables; added trade-ins and suppliers CSV export modules.

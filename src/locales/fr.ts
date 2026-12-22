@@ -477,6 +477,12 @@ const fr: Record<string, string> = {
   "suppliers.payments": "Paiements fournisseur",
   "suppliers.recordPayment": "Enregistrer un paiement",
   "suppliers.reference": "Référence / N° reçu",
+
+  "sales.holdCart": "Mettre en attente",
+  "sales.heldCarts": "Paniers en attente",
+  "sales.cartHeld": "Panier mis en attente",
+  "sales.resumeCart": "Reprendre",
+  "sales.imeiInCart": "Cet IMEI est déjà dans le panier",
 };
 
 export default fr;

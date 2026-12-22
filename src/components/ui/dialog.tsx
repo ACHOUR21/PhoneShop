@@ -27,14 +27,15 @@ export function Dialog({ open, onOpenChange, children, className }: DialogProps)
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div data-dialog-overlay="true" className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm animate-in fade-in"
+        className="no-print fixed inset-0 bg-black/60 backdrop-blur-sm animate-in fade-in"
         onClick={() => onOpenChange(false)}
       />
       <div
         role="dialog"
         aria-modal="true"
+        data-dialog-content="true"
         className={cn(
           "relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border bg-background p-6 shadow-xl animate-in zoom-in-95 fade-in",
           className
@@ -42,7 +43,7 @@ export function Dialog({ open, onOpenChange, children, className }: DialogProps)
       >
         <button
           onClick={() => onOpenChange(false)}
-          className="absolute end-4 top-4 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          className="no-print absolute end-4 top-4 rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
           aria-label="Close"
         >
           <X className="size-4" />

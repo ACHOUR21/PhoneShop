@@ -10,11 +10,11 @@ export async function GET(req: NextRequest) {
   const imei = (searchParams.get("imei") ?? "").trim();
   if (!imei) return fail("imei query parameter required", 422);
 
-  const [serial, repairs] = await Promise.all([
+  const [serial, repairs, tradeIns] = await Promise.all([
     prisma.serializedItem.findUnique({
       where: { imei },
       include: {
-        product: { select: { id: true, sku: true, name: true, brand: true, sellPrice: true } },
+        product: { select: { id: true, sku: true, name: true, brand: true, sellPrice: true, quantity: true } },
         sale: {
           include: { customer: { select: { id: true, name: true, phone: true } } },
         },
@@ -27,11 +27,16 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 10,
     }),
+    prisma.tradeIn.findMany({
+      where: { imei: { contains: imei } },
+      orderBy: { createdAt: "desc" },
+      take: 5,
+    }),
   ]);
 
-  if (!serial && repairs.length === 0) {
+  if (!serial && repairs.length === 0 && tradeIns.length === 0) {
     return fail("IMEI / serial not found", 404);
   }
 
-  return ok({ serial, repairs });
+  return ok({ serial, repairs, tradeIns });
 }

@@ -121,6 +121,44 @@ async function fetchModule(module: ExportModule, from: string | null, to: string
         createdAt: new Date(o.createdAt).toISOString(),
       }));
     }
+    case "trade-ins": {
+      const rows = await prisma.tradeIn.findMany({
+        where: range ? { createdAt: range } : undefined,
+        orderBy: { createdAt: "desc" },
+        take: 5000,
+      });
+      return rows.map((ti) => ({
+        referenceNumber: ti.referenceNumber,
+        sellerName: ti.sellerName,
+        sellerPhone: ti.sellerPhone,
+        sellerIdNumber: ti.sellerIdNumber,
+        brand: ti.brand,
+        model: ti.model,
+        storage: ti.storage ?? "",
+        imei: ti.imei,
+        batteryHealth: ti.batteryHealth ?? "",
+        buyPrice: ti.buyPrice,
+        resalePrice: ti.resalePrice,
+        paymentMethod: ti.paymentMethod,
+        status: ti.status,
+        createdAt: new Date(ti.createdAt).toISOString(),
+      }));
+    }
+    case "suppliers": {
+      const rows = await prisma.supplier.findMany({
+        orderBy: { name: "asc" },
+        take: 5000,
+      });
+      return rows.map((s) => ({
+        name: s.name,
+        phone: s.phone ?? "",
+        email: s.email ?? "",
+        city: s.city ?? "",
+        address: s.address ?? "",
+        balance: s.balance ?? 0,
+        createdAt: new Date(s.createdAt).toISOString(),
+      }));
+    }
   }
 }
 

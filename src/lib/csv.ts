@@ -8,7 +8,9 @@ export type ExportModule =
   | "sales"
   | "products"
   | "expenses"
-  | "purchase-orders";
+  | "purchase-orders"
+  | "trade-ins"
+  | "suppliers";
 
 export const EXPORT_MODULES: ExportModule[] = [
   "repairs",
@@ -17,6 +19,8 @@ export const EXPORT_MODULES: ExportModule[] = [
   "products",
   "expenses",
   "purchase-orders",
+  "trade-ins",
+  "suppliers",
 ];
 
 function escapeCell(value: unknown): string {

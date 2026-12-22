@@ -21,6 +21,8 @@ const MODULES = [
   { key: "products", titleKey: "reports.products" },
   { key: "expenses", titleKey: "reports.expenses" },
   { key: "purchase-orders", titleKey: "reports.purchaseOrders" },
+  { key: "trade-ins", titleKey: "nav.tradeIns" },
+  { key: "suppliers", titleKey: "nav.suppliers" },
 ];
 
 function defaultFrom(days: number) {

@@ -477,6 +477,12 @@ const ar: Record<string, string> = {
   "suppliers.payments": "دفعات المورد",
   "suppliers.recordPayment": "تسجيل دفعة للمورد",
   "suppliers.reference": "رقم الوصل / المرجع",
+
+  "sales.holdCart": "تعليق السلة",
+  "sales.heldCarts": "السلال المعلّقة",
+  "sales.cartHeld": "تم تعليق السلة مؤقتاً",
+  "sales.resumeCart": "استرجاع",
+  "sales.imeiInCart": "هذا الـ IMEI موجود بالفعل في السلة",
 };
 
 export default ar;

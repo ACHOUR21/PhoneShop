@@ -477,6 +477,12 @@ const en: Record<string, string> = {
   "suppliers.payments": "Supplier Payments",
   "suppliers.recordPayment": "Record Supplier Payment",
   "suppliers.reference": "Reference / Receipt #",
+
+  "sales.holdCart": "Hold",
+  "sales.heldCarts": "Held Carts",
+  "sales.cartHeld": "Cart placed on hold",
+  "sales.resumeCart": "Resume",
+  "sales.imeiInCart": "This IMEI is already in the cart",
 };
 
 export default en;

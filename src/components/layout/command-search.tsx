@@ -1,6 +1,6 @@
 "use client";
 
-import { Barcode, Package, Search, ShoppingCart, Users, Wrench } from "lucide-react";
+import { ArrowLeftRight, Barcode, Building2, Package, Search, ShoppingCart, Users, Wrench } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,8 @@ interface SearchResults {
   products: { id: string; sku: string; name: string; sellPrice: number; quantity: number }[];
   sales: { id: string; invoiceNumber: string; total: number; customer?: { name: string } | null }[];
   serials: { id: string; imei: string; status: string; product?: { name: string } | null; sale?: { invoiceNumber: string } | null }[];
+  tradeIns?: { id: string; referenceNumber: string; brand: string; model: string; imei: string; sellerName: string; buyPrice: number }[];
+  suppliers?: { id: string; name: string; phone?: string; balance?: number }[];
 }
 
 export function CommandSearch() {
@@ -70,7 +72,9 @@ export function CommandSearch() {
       results.customers.length +
       results.products.length +
       results.sales.length +
-      results.serials.length
+      results.serials.length +
+      (results.tradeIns?.length ?? 0) +
+      (results.suppliers?.length ?? 0)
     : 0;
 
   return (
@@ -116,6 +120,12 @@ export function CommandSearch() {
               </button>
               <button type="button" onClick={() => go("/inventory")} className="flex items-center gap-2 rounded-lg border p-2.5 hover:bg-accent cursor-pointer">
                 <Package className="size-4 text-primary" /> {t("nav.inventory")}
+              </button>
+              <button type="button" onClick={() => go("/trade-ins")} className="flex items-center gap-2 rounded-lg border p-2.5 hover:bg-accent cursor-pointer">
+                <ArrowLeftRight className="size-4 text-primary" /> {t("nav.tradeIns")}
+              </button>
+              <button type="button" onClick={() => go("/suppliers")} className="flex items-center gap-2 rounded-lg border p-2.5 hover:bg-accent cursor-pointer">
+                <Building2 className="size-4 text-primary" /> {t("nav.suppliers")}
               </button>
             </div>
           ) : loading ? (
@@ -202,6 +212,47 @@ export function CommandSearch() {
                         <span className="text-xs">{s.product?.name}</span>
                       </span>
                       <Badge variant="secondary">{s.status}</Badge>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {results && (results.tradeIns?.length ?? 0) > 0 && (
+                <div>
+                  <p className="mb-1 text-xs font-semibold text-muted-foreground">{t("nav.tradeIns")}</p>
+                  {(results.tradeIns ?? []).map((ti) => (
+                    <button
+                      key={ti.id}
+                      type="button"
+                      onClick={() => go("/trade-ins")}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-start hover:bg-accent cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ArrowLeftRight className="size-3.5 text-primary" />
+                        <span className="font-mono text-xs font-semibold" dir="ltr">{ti.referenceNumber}</span>
+                        <span className="text-xs">{ti.brand} {ti.model} — {ti.sellerName}</span>
+                      </span>
+                      <span className="text-xs font-semibold">{formatCurrency(ti.buyPrice)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {results && (results.suppliers?.length ?? 0) > 0 && (
+                <div>
+                  <p className="mb-1 text-xs font-semibold text-muted-foreground">{t("nav.suppliers")}</p>
+                  {(results.suppliers ?? []).map((sp) => (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => go("/suppliers")}
+                      className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-start hover:bg-accent cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Building2 className="size-3.5 text-primary" />
+                        <span className="font-medium">{sp.name}</span>
+                      </span>
+                      <span className="text-xs text-muted-foreground">{formatCurrency(Number(sp.balance ?? 0))}</span>
                     </button>
                   ))}
                 </div>

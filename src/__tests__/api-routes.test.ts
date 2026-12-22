@@ -10,7 +10,10 @@ vi.mock("next-auth", () => ({
 
 import { POST as registerPOST } from "@/app/api/auth/register/route";
 import { POST as resetPOST } from "@/app/api/auth/reset-password/route";
+import { GET as backupGET } from "@/app/api/backup/route";
+import { GET as dashboardStatsGET } from "@/app/api/dashboard/stats/route";
 import { GET as debtsGET } from "@/app/api/debts/route";
+import { GET as exportGET } from "@/app/api/export/[module]/route";
 import { GET as healthGET } from "@/app/api/health/route";
 import { GET as sseStreamGET } from "@/app/api/notifications/stream/route";
 import { POST as importCSVPOST } from "@/app/api/products/import/route";
@@ -20,6 +23,8 @@ import { POST as repairStatusPOST } from "@/app/api/repairs/[id]/status/route";
 import { GET as reportsSummaryGET } from "@/app/api/reports/summary/route";
 import { PATCH as salePATCH } from "@/app/api/sales/[id]/route";
 import { POST as salesPOST } from "@/app/api/sales/route";
+import { GET as searchGET } from "@/app/api/search/route";
+import { GET as serialLookupGET } from "@/app/api/serials/lookup/route";
 import { DELETE as servicesDELETE, GET as servicesGET, POST as servicesPOST } from "@/app/api/services/route";
 import { GET as supplierPaymentsGET, POST as supplierPaymentsPOST } from "@/app/api/suppliers/[id]/payments/route";
 import { GET as tradeInDetailGET } from "@/app/api/trade-ins/[id]/route";
@@ -421,5 +426,58 @@ describe("API Route Integration Tests", () => {
     expect(redaStats.laborProfit).toBe(8000);
     expect(redaStats.commissionRate).toBe(25);
     expect(redaStats.commissionEarned).toBe(2000);
+  });
+
+  it("IMEI provenance, Global Search, CSV export (trade-ins/suppliers), Backup v0.4, and Dashboard alerts work end-to-end", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+
+    // 1. IMEI lookup returns both SerializedItem (with product quantity) AND Trade-In provenance
+    const lookupRes = await serialLookupGET(new NextRequest("http://localhost/api/serials/lookup?imei=356938035643809"));
+    expect(lookupRes.status).toBe(200);
+    const lookupData = await lookupRes.json();
+    expect(lookupData.serial?.product?.quantity).toBe(1);
+    expect(lookupData.tradeIns).toHaveLength(1);
+    expect(lookupData.tradeIns[0].sellerIdNumber).toBe("CNI-109876543");
+
+    // 2. Global search finds trade-ins by CNI and suppliers by name
+    const searchTradeIn = await searchGET(new NextRequest("http://localhost/api/search?q=CNI-109876543"));
+    expect(searchTradeIn.status).toBe(200);
+    const stData = await searchTradeIn.json();
+    expect(stData.tradeIns).toHaveLength(1);
+
+    const searchSup = await searchGET(new NextRequest("http://localhost/api/search?q=Maghreb"));
+    expect(searchSup.status).toBe(200);
+    const ssData = await searchSup.json();
+    expect(ssData.suppliers).toHaveLength(1);
+
+    // 3. CSV export works for trade-ins and suppliers
+    const tiCsvRes = await exportGET(new NextRequest("http://localhost/api/export/trade-ins"), {
+      params: Promise.resolve({ module: "trade-ins" }),
+    });
+    expect(tiCsvRes.status).toBe(200);
+    expect(await tiCsvRes.text()).toContain("CNI-109876543");
+
+    const supCsvRes = await exportGET(new NextRequest("http://localhost/api/export/suppliers"), {
+      params: Promise.resolve({ module: "suppliers" }),
+    });
+    expect(supCsvRes.status).toBe(200);
+    expect(await supCsvRes.text()).toContain("Maghreb Parts SARL");
+
+    // 4. Backup v0.4 includes tradeIns, repairServices, supplierPayments, repairPhotos
+    const backupRes = await backupGET();
+    expect(backupRes.status).toBe(200);
+    const backup = await backupRes.json();
+    expect(backup.version).toBe("0.4.0");
+    expect(Array.isArray(backup.data.tradeIns)).toBe(true);
+    expect(backup.data.tradeIns.length).toBeGreaterThanOrEqual(1);
+    expect(Array.isArray(backup.data.supplierPayments)).toBe(true);
+    expect(backup.data.supplierPayments.length).toBeGreaterThanOrEqual(1);
+
+    // 5. Dashboard stats exposes supplierPayables (14,000 remaining from earlier test) and pendingQuotes array
+    const statsRes = await dashboardStatsGET();
+    expect(statsRes.status).toBe(200);
+    const stats = await statsRes.json();
+    expect(stats.supplierPayables).toBe(14000);
+    expect(Array.isArray(stats.pendingQuotes)).toBe(true);
   });
 });

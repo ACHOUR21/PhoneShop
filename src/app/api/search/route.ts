@@ -10,10 +10,10 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") ?? "").trim();
   if (q.length < 2) {
-    return ok({ repairs: [], customers: [], products: [], sales: [], serials: [] });
+    return ok({ repairs: [], customers: [], products: [], sales: [], serials: [], tradeIns: [], suppliers: [] });
   }
 
-  const [repairs, customers, products, sales, serials] = await Promise.all([
+  const [repairs, customers, products, sales, serials, tradeIns, suppliers] = await Promise.all([
     hasPermission(auth.role, "repairs.view")
       ? prisma.repair.findMany({
           where: {
@@ -69,7 +69,32 @@ export async function GET(req: NextRequest) {
           take: 5,
         })
       : [],
+    hasPermission(auth.role, "inventory.view")
+      ? prisma.tradeIn.findMany({
+          where: {
+            OR: [
+              { referenceNumber: { contains: q } },
+              { imei: { contains: q } },
+              { sellerName: { contains: q } },
+              { sellerIdNumber: { contains: q } },
+              { brand: { contains: q } },
+              { model: { contains: q } },
+            ],
+          },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        })
+      : [],
+    hasPermission(auth.role, "purchasing.view")
+      ? prisma.supplier.findMany({
+          where: {
+            OR: [{ name: { contains: q } }, { phone: { contains: q } }, { city: { contains: q } }],
+          },
+          orderBy: { name: "asc" },
+          take: 5,
+        })
+      : [],
   ]);
 
-  return ok({ repairs, customers, products, sales, serials });
+  return ok({ repairs, customers, products, sales, serials, tradeIns, suppliers });
 }
