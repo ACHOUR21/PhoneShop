@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus, Search, Trash2, Wallet } from "lucide-react";
+import { Pencil, Plus, Printer, Search, Trash2, Wallet } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
@@ -107,6 +108,7 @@ export default function ExpensesPage() {
 
   const expenses: ExpenseRow[] = data?.data ?? [];
   const total = data?.totalAmount ?? expenses.reduce((s, e) => s + e.amount, 0);
+  const byCategory: { category: string; amount: number }[] = data?.byCategory ?? [];
 
   return (
     <div>
@@ -114,16 +116,43 @@ export default function ExpensesPage() {
         title={t("expense.title")}
         description={`${t("expense.subtitle")} — ${t("common.total")}: ${formatCurrency(total)}`}
         action={
-          canManage ? (
-            <Button onClick={openCreate}>
-              <Plus className="size-4" />
-              {t("expense.new")}
+          <div className="flex gap-2 no-print">
+            <Button variant="outline" size="sm" onClick={() => window.print()}>
+              <Printer className="size-4" />
+              {t("common.print")}
             </Button>
-          ) : undefined
+            {canManage && (
+              <Button onClick={openCreate}>
+                <Plus className="size-4" />
+                {t("expense.new")}
+              </Button>
+            )}
+          </div>
         }
       />
 
-      <div className="mb-4 grid gap-2 sm:grid-cols-4">
+      {byCategory.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          {byCategory.map((c) => (
+            <button
+              key={c.category}
+              type="button"
+              onClick={() => {
+                setCategory((cur) => (cur === c.category ? "" : c.category));
+                setPage(1);
+              }}
+              className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors cursor-pointer ${
+                category === c.category ? "border-primary bg-primary/10" : "bg-card hover:bg-accent"
+              }`}
+            >
+              <span>{t(`expenseCat.${c.category}`)}</span>
+              <Badge variant="secondary">{formatCurrency(c.amount)}</Badge>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mb-4 grid gap-2 sm:grid-cols-4 no-print">
         <div className="relative">
           <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input

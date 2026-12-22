@@ -35,9 +35,10 @@ export async function GET(req: NextRequest) {
     where.date = range;
   }
 
-  const [total, sumAgg, expenses] = await Promise.all([
+  const [total, sumAgg, allFiltered, expenses] = await Promise.all([
     prisma.expense.count({ where }),
     prisma.expense.aggregate({ where, _sum: { amount: true } }),
+    prisma.expense.findMany({ where, select: { category: true, amount: true }, take: 5000 }),
     prisma.expense.findMany({
       where,
       include: { createdBy: { select: { name: true } } },
@@ -47,6 +48,14 @@ export async function GET(req: NextRequest) {
     }),
   ]);
 
+  const catTotals = new Map<string, number>();
+  for (const row of allFiltered as { category: string; amount: number }[]) {
+    catTotals.set(row.category, (catTotals.get(row.category) ?? 0) + (Number(row.amount) || 0));
+  }
+  const byCategory = Array.from(catTotals.entries())
+    .map(([category, amount]) => ({ category, amount }))
+    .sort((a, b) => b.amount - a.amount);
+
   return ok({
     data: expenses,
     page,
@@ -54,6 +63,7 @@ export async function GET(req: NextRequest) {
     total,
     totalPages: Math.max(1, Math.ceil(total / limit)),
     totalAmount: sumAgg._sum.amount ?? 0,
+    byCategory,
   });
 }
 

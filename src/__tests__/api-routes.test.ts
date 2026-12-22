@@ -10,9 +10,11 @@ vi.mock("next-auth", () => ({
 
 import { POST as registerPOST } from "@/app/api/auth/register/route";
 import { POST as resetPOST } from "@/app/api/auth/reset-password/route";
-import { GET as backupGET } from "@/app/api/backup/route";
+import { GET as backupGET, POST as backupPOST } from "@/app/api/backup/route";
+import { GET as customerDetailGET } from "@/app/api/customers/[id]/route";
 import { GET as dashboardStatsGET } from "@/app/api/dashboard/stats/route";
 import { GET as debtsGET } from "@/app/api/debts/route";
+import { GET as expensesGET, POST as expensesPOST } from "@/app/api/expenses/route";
 import { GET as exportGET } from "@/app/api/export/[module]/route";
 import { GET as healthGET } from "@/app/api/health/route";
 import { GET as sseStreamGET } from "@/app/api/notifications/stream/route";
@@ -479,5 +481,48 @@ describe("API Route Integration Tests", () => {
     const stats = await statsRes.json();
     expect(stats.supplierPayables).toBe(14000);
     expect(Array.isArray(stats.pendingQuotes)).toBe(true);
+  });
+
+  it("Backup Restore, Customer 360 Trade-In linkage, and Expenses category breakdown work end-to-end", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+
+    // 1. Safe idempotent Backup Restore merges new settings, customers, products
+    const restoreRes = await backupPOST(
+      jsonReq("http://localhost/api/backup", "POST", {
+        app: "PhoneShop Pro",
+        version: "0.4.0",
+        data: {
+          settings: [{ key: "shop_name", value: "PhoneShop Restored" }],
+          customers: [{ name: "Kamel Seller", phone: "0559991122", city: "Alger" }],
+          products: [{ sku: "RST-01", name: "Restored Cable", category: "accessories", costPrice: 400, sellPrice: 900, quantity: 15, minQuantity: 3 }],
+        },
+      })
+    );
+    expect(restoreRes.status).toBe(200);
+    const restoreData = await restoreRes.json();
+    expect(restoreData.restored.settings).toBe(1);
+    expect(restoreData.restored.customers).toBe(1);
+    expect(restoreData.restored.products).toBe(1);
+
+    // 2. Customer 360 links Kamel Seller (phone 0559991122) to the earlier Trade-In
+    const kamel = await prisma.customer.findUnique({ where: { phone: "0559991122" } });
+    expect(kamel).toBeTruthy();
+    const custRes = await customerDetailGET(new NextRequest(`http://localhost/api/customers/${kamel!.id}`), {
+      params: Promise.resolve({ id: kamel!.id }),
+    });
+    expect(custRes.status).toBe(200);
+    const custData = await custRes.json();
+    expect(custData.tradeIns).toHaveLength(1);
+    expect(custData.shop.name).toBe("PhoneShop Restored");
+
+    // 3. Expenses byCategory breakdown
+    await expensesPOST(jsonReq("http://localhost/api/expenses", "POST", { title: "Shop Rent", category: "rent", amount: 50000 }));
+    await expensesPOST(jsonReq("http://localhost/api/expenses", "POST", { title: "Internet", category: "utilities", amount: 3500 }));
+    const expRes = await expensesGET(new NextRequest("http://localhost/api/expenses"));
+    expect(expRes.status).toBe(200);
+    const expData = await expRes.json();
+    expect(expData.totalAmount).toBe(53500);
+    expect(expData.byCategory[0]).toEqual({ category: "rent", amount: 50000 });
+    expect(expData.byCategory[1]).toEqual({ category: "utilities", amount: 3500 });
   });
 });

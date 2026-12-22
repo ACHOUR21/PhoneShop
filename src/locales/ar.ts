@@ -483,6 +483,16 @@ const ar: Record<string, string> = {
   "sales.cartHeld": "تم تعليق السلة مؤقتاً",
   "sales.resumeCart": "استرجاع",
   "sales.imeiInCart": "هذا الـ IMEI موجود بالفعل في السلة",
+
+  "settings.restoreBackup": "استعادة نسخة احتياطية",
+  "settings.restoreDesc": "سيتم استيراد ودمج البيانات من الملف المختار دون حذف حسابات المستخدمين الحالية.",
+  "settings.restoreSuccess": "تمت استعادة البيانات بنجاح",
+  "customers.statement": "كشف حساب الزبون",
+  "customers.settle": "تسوية",
+  "tracking.warrantyCertificate": "شهادة الضمان",
+  "tracking.validUntil": "ساري حتى",
+  "tracking.warrantyActive": "ضمان ساري",
+  "tracking.warrantyExpired": "منتهي الصلاحية",
 };
 
 export default ar;

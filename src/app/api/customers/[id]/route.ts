@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { getShopSettings } from "@/lib/settings";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("customers.view");
@@ -15,6 +16,17 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     },
   });
   if (!customer) return fail("Customer not found", 404);
+
+  const [tradeIns, shop] = await Promise.all([
+    customer.phone
+      ? prisma.tradeIn.findMany({
+          where: { sellerPhone: customer.phone },
+          orderBy: { createdAt: "desc" },
+          take: 25,
+        })
+      : [],
+    getShopSettings(),
+  ]);
 
   const sales = (customer.sales ?? []) as { status: string; total: number; amountPaid: number }[];
   const repairs = (customer.repairs ?? []) as {
@@ -47,9 +59,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   return ok({
     customer,
+    tradeIns,
+    shop: { name: shop.shop_name, phone: shop.shop_phone, address: shop.shop_address },
     stats: {
       repairs: repairs.length,
       sales: sales.length,
+      tradeIns: tradeIns.length,
       spent: salesPaid + repairsPaid,
       balanceDue: salesDue + repairsDue,
     },

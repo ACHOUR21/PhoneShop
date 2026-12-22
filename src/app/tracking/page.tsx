@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, PackageSearch, Smartphone, XCircle } from "lucide-react";
+import { CheckCircle2, MessageCircle, PackageSearch, ShieldCheck, Smartphone, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { RepairStatusBadge } from "@/components/ui/status-badge";
 import { useTranslation } from "@/hooks/use-translation";
-import { formatCurrency, formatDateTime } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface TrackResult {
   ticketNumber: string;
@@ -24,6 +24,8 @@ interface TrackResult {
   status: string;
   priority: string;
   createdAt: string;
+  updatedAt?: string;
+  returnedAt?: string | null;
   dueDate?: string;
   estimatedCost: number;
   finalCost: number;
@@ -34,6 +36,14 @@ interface TrackResult {
   history: { id: string; toStatus: string; createdAt: string }[];
 }
 
+const PROGRESS_STEPS = ["RECEIVED", "DIAGNOSED", "IN_REPAIR", "READY", "DELIVERED"] as const;
+
+function stepIndexFor(status: string): number {
+  if (status === "WAITING_PARTS") return 2;
+  const idx = PROGRESS_STEPS.indexOf(status as (typeof PROGRESS_STEPS)[number]);
+  return idx >= 0 ? idx : 0;
+}
+
 function TrackingContent() {
   const { t } = useTranslation();
   const searchParams = useSearchParams();
@@ -42,6 +52,7 @@ function TrackingContent() {
   const [ticket, setTicket] = useState(initialTicket);
   const [loading, setLoading] = useState(false);
   const [submittingQuote, setSubmittingQuote] = useState(false);
+  const [quoteNote, setQuoteNote] = useState("");
   const [result, setResult] = useState<TrackResult | null>(null);
   const [shop, setShop] = useState<{ name?: string; phone?: string; address?: string } | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -101,7 +112,7 @@ function TrackingContent() {
       const res = await fetch(`/api/tracking/${encodeURIComponent(result.ticketNumber)}/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, note: quoteNote.trim() || undefined }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -109,6 +120,7 @@ function TrackingContent() {
         return;
       }
       toast.success(t("common.saved"));
+      setQuoteNote("");
       lookup(result.ticketNumber);
     } finally {
       setSubmittingQuote(false);
@@ -124,6 +136,20 @@ function TrackingContent() {
     (result.status === "DIAGNOSED" || result.quoteStatus === "PENDING") &&
     result.quoteStatus !== "APPROVED" &&
     result.quoteStatus !== "REJECTED";
+
+  const activeStep = result ? stepIndexFor(result.status) : 0;
+  const warrantyDays = Number(result?.warrantyDays ?? 0);
+  const warrantyEnd =
+    result && warrantyDays > 0 && (result.status === "READY" || result.status === "DELIVERED")
+      ? new Date(new Date(result.returnedAt ?? result.updatedAt ?? result.createdAt).getTime() + warrantyDays * 24 * 3600 * 1000)
+      : null;
+  const warrantyActive = warrantyEnd ? warrantyEnd.getTime() >= Date.now() : false;
+
+  const shopPhoneClean = String(shop?.phone ?? "").replace(/[^\d+]/g, "").replace(/^\+/, "").replace(/^0/, "213");
+  const shopWaHref =
+    shopPhoneClean && result
+      ? `https://wa.me/${shopPhoneClean}?text=${encodeURIComponent(`${t("repairs.ticket")}: ${result.ticketNumber}`)}`
+      : null;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-primary/5 via-background to-background">
@@ -180,14 +206,31 @@ function TrackingContent() {
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="font-mono" dir="ltr">{result.ticketNumber}</CardTitle>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <RepairStatusBadge status={result.status} />
                   {result.quoteStatus === "APPROVED" && <Badge variant="success">{t("quote.APPROVED")}</Badge>}
                   {result.quoteStatus === "REJECTED" && <Badge variant="destructive">{t("quote.REJECTED")}</Badge>}
                 </div>
               </div>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-5">
+              {/* Visual 5-step repair progress stepper */}
+              {result.status !== "CANCELLED" && (
+                <div className="grid grid-cols-5 gap-1.5">
+                  {PROGRESS_STEPS.map((st, idx) => {
+                    const done = idx <= activeStep;
+                    return (
+                      <div key={st} className="flex flex-col items-center gap-1.5 text-center">
+                        <div className={`h-2 w-full rounded-full transition-colors ${done ? "bg-primary" : "bg-muted"}`} />
+                        <span className={`text-[10px] leading-tight ${done ? "font-semibold text-foreground" : "text-muted-foreground"}`}>
+                          {t(`status.${st}`)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {canRespondQuote && (
                 <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3">
                   <p className="font-semibold text-sm">{t("quote.pendingTitle")}</p>
@@ -195,6 +238,12 @@ function TrackingContent() {
                   <p className="text-base font-bold text-primary">
                     {t("repairs.estimatedCost")}: {formatCurrency(bill)}
                   </p>
+                  <Input
+                    value={quoteNote}
+                    onChange={(e) => setQuoteNote(e.target.value)}
+                    placeholder={`${t("common.notes")} (${t("common.optional")})`}
+                    maxLength={250}
+                  />
                   <div className="flex flex-wrap gap-2">
                     <Button size="sm" onClick={() => respondToQuote("APPROVED")} disabled={submittingQuote}>
                       <CheckCircle2 className="size-4" />
@@ -205,6 +254,23 @@ function TrackingContent() {
                       {t("quote.rejectBtn")}
                     </Button>
                   </div>
+                </div>
+              )}
+
+              {warrantyEnd && (
+                <div className={`flex items-center justify-between gap-2 rounded-xl border p-3 text-sm ${warrantyActive ? "border-emerald-500/40 bg-emerald-500/5" : "border-muted bg-muted/30"}`}>
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className={`size-5 ${warrantyActive ? "text-emerald-600" : "text-muted-foreground"}`} />
+                    <div>
+                      <p className="font-semibold text-xs">{t("tracking.warrantyCertificate")} ({warrantyDays} {t("common.days")})</p>
+                      <p className="text-xs text-muted-foreground">
+                        {t("tracking.validUntil")}: {formatDate(warrantyEnd.toISOString())}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge variant={warrantyActive ? "success" : "secondary"}>
+                    {warrantyActive ? t("tracking.warrantyActive") : t("tracking.warrantyExpired")}
+                  </Badge>
                 </div>
               )}
 
@@ -225,10 +291,10 @@ function TrackingContent() {
                   <p className="text-muted-foreground">{t("repairs.balance")}</p>
                   <p className="font-semibold text-primary">{formatCurrency(balance)}</p>
                 </div>
-                {Number(result.warrantyDays) > 0 && (
+                {warrantyDays > 0 && !warrantyEnd && (
                   <div>
                     <p className="text-muted-foreground">{t("repairs.warrantyDays")}</p>
-                    <p className="font-semibold">{result.warrantyDays} {t("common.days")}</p>
+                    <p className="font-semibold">{warrantyDays} {t("common.days")}</p>
                   </div>
                 )}
               </div>
@@ -245,10 +311,20 @@ function TrackingContent() {
                 </ol>
               </div>
               {(shop?.phone || shop?.address) && (
-                <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
-                  {shop.name && <p className="font-semibold text-foreground">{shop.name}</p>}
-                  {shop.address && <p>{shop.address}</p>}
-                  {shop.phone && <p dir="ltr">{shop.phone}</p>}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+                  <div>
+                    {shop.name && <p className="font-semibold text-foreground">{shop.name}</p>}
+                    {shop.address && <p>{shop.address}</p>}
+                    {shop.phone && <p dir="ltr">{shop.phone}</p>}
+                  </div>
+                  {shopWaHref && (
+                    <a href={shopWaHref} target="_blank" rel="noreferrer">
+                      <Button size="sm" variant="outline">
+                        <MessageCircle className="size-4 text-emerald-600" />
+                        WhatsApp
+                      </Button>
+                    </a>
+                  )}
                 </div>
               )}
             </CardContent>

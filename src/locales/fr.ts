@@ -483,6 +483,16 @@ const fr: Record<string, string> = {
   "sales.cartHeld": "Panier mis en attente",
   "sales.resumeCart": "Reprendre",
   "sales.imeiInCart": "Cet IMEI est déjà dans le panier",
+
+  "settings.restoreBackup": "Restaurer une sauvegarde",
+  "settings.restoreDesc": "Les données du fichier JSON seront fusionnées en toute sécurité sans supprimer les comptes utilisateurs existants.",
+  "settings.restoreSuccess": "Sauvegarde restaurée avec succès",
+  "customers.statement": "Relevé de compte",
+  "customers.settle": "Solder",
+  "tracking.warrantyCertificate": "Certificat de garantie",
+  "tracking.validUntil": "Valable jusqu'au",
+  "tracking.warrantyActive": "Garantie active",
+  "tracking.warrantyExpired": "Expirée",
 };
 
 export default fr;

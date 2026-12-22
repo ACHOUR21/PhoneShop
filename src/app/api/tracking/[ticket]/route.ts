@@ -31,6 +31,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tick
       paidAmount: true,
       paymentStatus: true,
       warrantyDays: true,
+      returnedAt: true,
+      updatedAt: true,
       quoteStatus: true,
       quoteRespondedAt: true,
       history: { select: { id: true, toStatus: true, createdAt: true }, orderBy: { createdAt: "asc" } },

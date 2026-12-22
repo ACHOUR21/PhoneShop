@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Database, MonitorSmartphone, ShieldCheck, Store, UserRound } from "lucide-react";
+import { Database, MonitorSmartphone, ShieldCheck, Store, Upload, UserRound } from "lucide-react";
 import { useSession } from "next-auth/react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
@@ -217,6 +217,58 @@ export default function SettingsPage() {
     toast.success(t("common.success"));
   }
 
+  const [restorePreview, setRestorePreview] = useState<{
+    raw: Record<string, unknown>;
+    exportedAt?: string;
+    version?: string;
+    counts: Record<string, number>;
+  } | null>(null);
+  const [restoring, setRestoring] = useState(false);
+
+  async function handleBackupFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as { exportedAt?: string; version?: string; data?: Record<string, unknown[]> };
+      if (!parsed?.data || typeof parsed.data !== "object") {
+        toast.error(t("common.error"), { description: "Invalid JSON backup file" });
+        return;
+      }
+      const keys = ["settings", "customers", "suppliers", "products", "repairServices", "expenses", "tradeIns"];
+      const counts: Record<string, number> = {};
+      for (const k of keys) {
+        counts[k] = Array.isArray(parsed.data[k]) ? parsed.data[k].length : 0;
+      }
+      setRestorePreview({ raw: parsed, exportedAt: parsed.exportedAt, version: parsed.version, counts });
+    } catch {
+      toast.error(t("common.error"), { description: "Invalid JSON file" });
+    } finally {
+      e.target.value = "";
+    }
+  }
+
+  async function confirmRestore() {
+    if (!restorePreview) return;
+    setRestoring(true);
+    try {
+      const res = await fetch("/api/backup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(restorePreview.raw),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Restore failed" });
+        return;
+      }
+      toast.success(t("settings.restoreSuccess"));
+      setRestorePreview(null);
+      queryClient.invalidateQueries();
+    } finally {
+      setRestoring(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader title={t("settings.title")} />
@@ -420,17 +472,54 @@ export default function SettingsPage() {
                   <CardTitle className="flex items-center gap-2"><Database className="size-4" />{t("settings.backup")}</CardTitle>
                   <CardDescription>{t("settings.backupDesc")}</CardDescription>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="flex flex-wrap gap-2">
                   <Button variant="outline" onClick={downloadBackup}>
                     <Database className="size-4" />
                     {t("settings.downloadBackup")}
                   </Button>
+                  <label className="inline-flex h-10 items-center gap-2 rounded-lg border bg-background px-4 text-sm font-medium hover:bg-accent cursor-pointer">
+                    <Upload className="size-4" />
+                    {t("settings.restoreBackup")}
+                    <input type="file" accept=".json,application/json" className="hidden" onChange={handleBackupFile} />
+                  </label>
                 </CardContent>
               </Card>
             </div>
           </TabsContent>
         )}
       </Tabs>
+
+      {/* Restore Backup confirmation dialog */}
+      <Dialog open={!!restorePreview} onOpenChange={(o) => !o && setRestorePreview(null)}>
+        <DialogHeader>
+          <DialogTitle>{t("settings.restoreBackup")}</DialogTitle>
+        </DialogHeader>
+        {restorePreview && (
+          <div className="space-y-3 text-sm">
+            <p className="text-muted-foreground">{t("settings.restoreDesc")}</p>
+            <div className="rounded-lg bg-muted/50 p-3 text-xs space-y-1">
+              {restorePreview.exportedAt && (
+                <p>{t("common.date")}: <strong>{formatDateTime(restorePreview.exportedAt)}</strong></p>
+              )}
+              {restorePreview.version && <p>Version: <strong>{restorePreview.version}</strong></p>}
+              <div className="grid grid-cols-2 gap-1 pt-2 border-t">
+                {Object.entries(restorePreview.counts).map(([k, v]) => (
+                  <div key={k} className="flex justify-between">
+                    <span className="text-muted-foreground">{k}</span>
+                    <span className="font-mono font-bold">{v}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRestorePreview(null)}>{t("common.cancel")}</Button>
+              <Button type="button" onClick={confirmRestore} disabled={restoring}>
+                {restoring ? t("common.loading") : t("settings.restoreBackup")}
+              </Button>
+            </DialogFooter>
+          </div>
+        )}
+      </Dialog>
 
       {/* 2FA Setup + Recovery codes dialog */}
       <Dialog open={setupOpen} onOpenChange={setSetupOpen}>

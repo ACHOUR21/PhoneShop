@@ -1,26 +1,62 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, MessageCircle, Pencil, Wallet, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowRight, CreditCard, MessageCircle, Pencil, Printer, Wallet, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Skeleton, StatCard } from "@/components/ui/misc";
-import { RepairStatusBadge } from "@/components/ui/status-badge";
+import { RepairStatusBadge, SaleStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
+interface CustomerRepair {
+  id: string;
+  ticketNumber: string;
+  brand: string;
+  model: string;
+  status: string;
+  estimatedCost: number;
+  finalCost: number;
+  deposit: number;
+  paidAmount?: number;
+  createdAt: string;
+}
+
+interface CustomerSale {
+  id: string;
+  invoiceNumber: string;
+  total: number;
+  amountPaid: number;
+  status: string;
+  createdAt: string;
+}
+
+interface CustomerTradeIn {
+  id: string;
+  referenceNumber: string;
+  brand: string;
+  model: string;
+  imei: string;
+  buyPrice: number;
+  status: string;
+  createdAt: string;
+}
+
 export default function CustomerDetailPage() {
   const { t, dir } = useTranslation();
   const canEdit = usePermission("customers.edit");
+  const canPayRepair = usePermission("repairs.edit");
+  const canPaySale = usePermission("sales.create");
   const params = useParams();
   const id = params.id as string;
   const queryClient = useQueryClient();
@@ -40,6 +76,8 @@ export default function CustomerDetailPage() {
   const customer = data?.customer;
   if (!customer) return <p className="text-destructive">{t("errors.404")}</p>;
 
+  const shop = data?.shop;
+  const tradeIns: CustomerTradeIn[] = data?.tradeIns ?? [];
   const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
   const cleanPhone = String(customer.phone ?? "").replace(/[^\d+]/g, "");
   const waHref = cleanPhone ? `https://wa.me/${cleanPhone.replace(/^\+/, "").replace(/^0/, "213")}` : null;
@@ -72,16 +110,65 @@ export default function CustomerDetailPage() {
     queryClient.invalidateQueries({ queryKey: ["customer", id] });
   }
 
+  async function settleRepair(r: CustomerRepair) {
+    const bill = r.finalCost || r.estimatedCost || 0;
+    const paid = Math.max(r.paidAmount ?? 0, r.deposit ?? 0);
+    const due = Math.max(0, bill - paid);
+    if (due <= 0) return;
+    const res = await fetch(`/api/repairs/${r.id}/payment`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: due, paymentMethod: "cash", note: "Settled from customer profile" }),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    toast.success(t("common.saved"));
+    queryClient.invalidateQueries({ queryKey: ["customer", id] });
+    queryClient.invalidateQueries({ queryKey: ["customer-debts"] });
+  }
+
+  async function settleSale(s: CustomerSale) {
+    const due = Math.max(0, s.total - (s.amountPaid ?? 0));
+    if (due <= 0) return;
+    const res = await fetch(`/api/sales/${s.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "pay", amount: due }),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    toast.success(t("common.saved"));
+    queryClient.invalidateQueries({ queryKey: ["customer", id] });
+    queryClient.invalidateQueries({ queryKey: ["customer-debts"] });
+  }
+
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      {/* Print-only shop statement header */}
+      <div className="hidden print:flex items-center justify-between border-b pb-3 mb-4">
+        <div>
+          <h1 className="text-lg font-bold">{shop?.name || "PhoneShop Pro"}</h1>
+          {shop?.address && <p className="text-xs">{shop.address}</p>}
+          {shop?.phone && <p className="text-xs" dir="ltr">{shop.phone}</p>}
+        </div>
+        <div className="text-end text-xs">
+          <p className="font-bold">{t("customers.statement")}</p>
+          <p>{formatDate(new Date().toISOString())}</p>
+        </div>
+      </div>
+
+      <div className="mb-4 flex flex-wrap items-center gap-2 no-print">
         <Link href="/customers">
           <Button variant="outline" size="sm">
             <BackIcon className="size-4" />
             {t("common.back")}
           </Button>
         </Link>
-        <div className="ms-auto flex gap-2">
+        <div className="ms-auto flex flex-wrap gap-2">
           {waHref && (
             <a href={waHref} target="_blank" rel="noreferrer">
               <Button variant="outline" size="sm">
@@ -90,6 +177,10 @@ export default function CustomerDetailPage() {
               </Button>
             </a>
           )}
+          <Button variant="outline" size="sm" onClick={() => window.print()}>
+            <Printer className="size-4" />
+            {t("customers.statement")}
+          </Button>
           {canEdit && (
             <Button variant="outline" size="sm" onClick={openEdit}>
               <Pencil className="size-4" />
@@ -126,7 +217,14 @@ export default function CustomerDetailPage() {
             />
           </div>
 
-          <CustomerTabs customer={customer} />
+          <CustomerTabs
+            customer={customer}
+            tradeIns={tradeIns}
+            canPayRepair={canPayRepair}
+            canPaySale={canPaySale}
+            onSettleRepair={settleRepair}
+            onSettleSale={settleSale}
+          />
         </div>
       </div>
 
@@ -173,17 +271,32 @@ export default function CustomerDetailPage() {
   );
 }
 
-function CustomerTabs({ customer }: { customer: { repairs: unknown[]; sales: unknown[] } }) {
+function CustomerTabs({
+  customer,
+  tradeIns,
+  canPayRepair,
+  canPaySale,
+  onSettleRepair,
+  onSettleSale,
+}: {
+  customer: { repairs: CustomerRepair[]; sales: CustomerSale[] };
+  tradeIns: CustomerTradeIn[];
+  canPayRepair: boolean;
+  canPaySale: boolean;
+  onSettleRepair: (r: CustomerRepair) => void;
+  onSettleSale: (s: CustomerSale) => void;
+}) {
   const { t } = useTranslation();
   const [tab, setTab] = useState("repairs");
-  const repairs = customer.repairs as { id: string; ticketNumber: string; brand: string; model: string; status: string; createdAt: string }[];
-  const sales = customer.sales as { id: string; invoiceNumber: string; total: number; createdAt: string }[];
+  const repairs = customer.repairs ?? [];
+  const sales = customer.sales ?? [];
 
   return (
     <Tabs value={tab} onValueChange={setTab}>
-      <TabsList>
-        <TabsTrigger value="repairs">{t("customers.repairHistory")}</TabsTrigger>
-        <TabsTrigger value="sales">{t("customers.purchaseHistory")}</TabsTrigger>
+      <TabsList className="no-print">
+        <TabsTrigger value="repairs">{t("customers.repairHistory")} ({repairs.length})</TabsTrigger>
+        <TabsTrigger value="sales">{t("customers.purchaseHistory")} ({sales.length})</TabsTrigger>
+        <TabsTrigger value="tradeins">{t("nav.tradeIns")} ({tradeIns.length})</TabsTrigger>
       </TabsList>
       <TabsContent value="repairs">
         <Table>
@@ -192,22 +305,42 @@ function CustomerTabs({ customer }: { customer: { repairs: unknown[]; sales: unk
               <TableHead>{t("repairs.ticket")}</TableHead>
               <TableHead>{t("repairs.device")}</TableHead>
               <TableHead>{t("common.status")}</TableHead>
+              <TableHead>{t("repairs.balance")}</TableHead>
               <TableHead>{t("common.date")}</TableHead>
+              {canPayRepair && <TableHead className="no-print">{t("common.actions")}</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {repairs.map((r) => (
-              <TableRow key={r.id}>
-                <TableCell>
-                  <Link href={`/repairs/${r.id}`} className="font-mono text-xs text-primary hover:underline">{r.ticketNumber}</Link>
-                </TableCell>
-                <TableCell className="text-xs">{r.brand} {r.model}</TableCell>
-                <TableCell><RepairStatusBadge status={r.status} /></TableCell>
-                <TableCell className="text-xs">{formatDate(r.createdAt)}</TableCell>
-              </TableRow>
-            ))}
+            {repairs.map((r) => {
+              const bill = r.finalCost || r.estimatedCost || 0;
+              const paid = Math.max(r.paidAmount ?? 0, r.deposit ?? 0);
+              const due = r.status === "CANCELLED" ? 0 : Math.max(0, bill - paid);
+              return (
+                <TableRow key={r.id}>
+                  <TableCell>
+                    <Link href={`/repairs/${r.id}`} className="font-mono text-xs text-primary hover:underline">{r.ticketNumber}</Link>
+                  </TableCell>
+                  <TableCell className="text-xs">{r.brand} {r.model}</TableCell>
+                  <TableCell><RepairStatusBadge status={r.status} /></TableCell>
+                  <TableCell className="text-xs font-semibold">
+                    {due > 0 ? <Badge variant="warning">{formatCurrency(due)}</Badge> : <Badge variant="success">{t("payStatus.PAID")}</Badge>}
+                  </TableCell>
+                  <TableCell className="text-xs">{formatDate(r.createdAt)}</TableCell>
+                  {canPayRepair && (
+                    <TableCell className="no-print">
+                      {due > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => onSettleRepair(r)}>
+                          <CreditCard className="size-3.5 text-emerald-600" />
+                          {t("customers.settle")}
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
+                </TableRow>
+              );
+            })}
             {repairs.length === 0 && (
-              <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
+              <TableRow><TableCell colSpan={canPayRepair ? 6 : 5} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
             )}
           </TableBody>
         </Table>
@@ -218,19 +351,66 @@ function CustomerTabs({ customer }: { customer: { repairs: unknown[]; sales: unk
             <TableRow>
               <TableHead>{t("sales.invoice")}</TableHead>
               <TableHead>{t("common.total")}</TableHead>
+              <TableHead>{t("common.status")}</TableHead>
+              <TableHead>{t("repairs.balance")}</TableHead>
+              <TableHead>{t("common.date")}</TableHead>
+              {canPaySale && <TableHead className="no-print">{t("common.actions")}</TableHead>}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {sales.map((s) => {
+              const due = s.status === "PENDING" ? Math.max(0, s.total - (s.amountPaid ?? 0)) : 0;
+              return (
+                <TableRow key={s.id}>
+                  <TableCell className="font-mono text-xs">{s.invoiceNumber}</TableCell>
+                  <TableCell className="font-semibold">{formatCurrency(s.total)}</TableCell>
+                  <TableCell><SaleStatusBadge status={s.status} /></TableCell>
+                  <TableCell className="text-xs">
+                    {due > 0 ? <Badge variant="warning">{formatCurrency(due)}</Badge> : "—"}
+                  </TableCell>
+                  <TableCell className="text-xs">{formatDate(s.createdAt)}</TableCell>
+                  {canPaySale && (
+                    <TableCell className="no-print">
+                      {due > 0 && (
+                        <Button size="sm" variant="outline" onClick={() => onSettleSale(s)}>
+                          <CreditCard className="size-3.5 text-emerald-600" />
+                          {t("customers.settle")}
+                        </Button>
+                      )}
+                    </TableCell>
+                  )}
+                </TableRow>
+              );
+            })}
+            {sales.length === 0 && (
+              <TableRow><TableCell colSpan={canPaySale ? 6 : 5} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
+            )}
+          </TableBody>
+        </Table>
+      </TabsContent>
+      <TabsContent value="tradeins">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("tradeIn.ref")}</TableHead>
+              <TableHead>{t("repairs.device")}</TableHead>
+              <TableHead>IMEI</TableHead>
+              <TableHead>{t("tradeIn.buyPrice")}</TableHead>
               <TableHead>{t("common.date")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sales.map((s) => (
-              <TableRow key={s.id}>
-                <TableCell className="font-mono text-xs">{s.invoiceNumber}</TableCell>
-                <TableCell className="font-semibold">{formatCurrency(s.total)}</TableCell>
-                <TableCell className="text-xs">{formatDate(s.createdAt)}</TableCell>
+            {tradeIns.map((ti) => (
+              <TableRow key={ti.id}>
+                <TableCell className="font-mono text-xs">{ti.referenceNumber}</TableCell>
+                <TableCell className="text-xs">{ti.brand} {ti.model}</TableCell>
+                <TableCell className="font-mono text-xs" dir="ltr">{ti.imei}</TableCell>
+                <TableCell className="font-semibold">{formatCurrency(ti.buyPrice)}</TableCell>
+                <TableCell className="text-xs">{formatDate(ti.createdAt)}</TableCell>
               </TableRow>
             ))}
-            {sales.length === 0 && (
-              <TableRow><TableCell colSpan={3} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
+            {tradeIns.length === 0 && (
+              <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
             )}
           </TableBody>
         </Table>

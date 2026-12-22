@@ -80,3 +80,14 @@ Work Log:
 - POS Power Upgrades: Upgraded /sales barcode scanner to resolve IN_STOCK IMEIs via /api/serials/lookup and pre-attach IMEI to cart, added Hold/Resume Parked Carts (localStorage), Quick-Add Customer modal, and automatic default TVA tax rate from Shop Settings.
 - IMEI Provenance & Global Search: Added Trade-In buyback provenance + product quantity to /api/serials/lookup and Dashboard IMEI modal; expanded /api/search and Ctrl+K CommandSearch to index trade-ins and suppliers.
 - Dashboard, Backup & CSV Exports: Added Pending Quotes alert card and Supplier Payables KPI to /api/dashboard/stats & /dashboard; upgraded /api/backup to v0.4.0 including all new tables; added trade-ins and suppliers CSV export modules.
+---
+Task ID: v0.5-wave5
+Agent: Antigravity
+Task: Backup Restore, Customer 360 Statement, Public Tracking Stepper & Warranty Certificate, Expenses Analytics
+
+Work Log:
+- JSON Backup Restore: Added safe idempotent POST /api/backup endpoint preserving user accounts and sessions, with file preview confirmation modal in /settings.
+- Customer 360° Profile: Expanded /api/customers/[id] with matching Trade-Ins and shop header; added Trade-Ins tab, one-click repair/sale balance settlement buttons, and printable Account Statement in /customers/[id].
+- Public Tracking Portal: Added 5-step visual progress stepper, optional customer note on quote approval/rejection, live Warranty Certificate with expiration date, and WhatsApp shop contact button in /tracking.
+- Expenses Analytics: Added filtered byCategory totals to /api/expenses and interactive category filter chips + print button on /expenses.
+- Schema & CI: Fixed Supplier.payments opposite relation in prisma/schema.prisma and added npx prisma validate step to CI workflow.
