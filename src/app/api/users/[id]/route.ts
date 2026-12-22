@@ -31,6 +31,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       auditActions.push(`role:${body.role}`);
     }
     if (body.name) data.name = String(body.name);
+    if (body.commissionRate !== undefined) {
+      data.commissionRate = Math.min(100, Math.max(0, Number(body.commissionRate) || 0));
+      auditActions.push(`commission:${data.commissionRate}%`);
+    }
 
     if (typeof body.newPassword === "string" && body.newPassword.length >= 6) {
       data.password = await bcrypt.hash(body.newPassword, 10);
@@ -46,7 +50,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const user = await prisma.user.update({
       where: { id },
       data,
-      select: { id: true, name: true, email: true, role: true, active: true, twoFactorEnabled: true },
+      select: { id: true, name: true, email: true, role: true, active: true, twoFactorEnabled: true, commissionRate: true },
     });
 
     if (body.revokeSessions === true || data.active === false || data.password) {

@@ -23,6 +23,7 @@ interface UserRow {
   role: string;
   active: boolean;
   twoFactorEnabled: boolean;
+  commissionRate?: number;
 }
 
 export default function UsersPage() {
@@ -32,7 +33,7 @@ export default function UsersPage() {
   const [auditPage, setAuditPage] = useState(1);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER" });
+  const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER", commissionRate: "0" });
 
   const [resetUser, setResetUser] = useState<UserRow | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -56,7 +57,10 @@ export default function UsersPage() {
     const res = await fetch("/api/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      body: JSON.stringify({
+        ...form,
+        commissionRate: Number(form.commissionRate) || 0,
+      }),
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
@@ -65,7 +69,7 @@ export default function UsersPage() {
     }
     toast.success(t("common.saved"));
     setDialogOpen(false);
-    setFormState({ name: "", email: "", password: "", role: "CASHIER" });
+    setFormState({ name: "", email: "", password: "", role: "CASHIER", commissionRate: "0" });
     queryClient.invalidateQueries({ queryKey: ["users"] });
   }
 
@@ -127,6 +131,7 @@ export default function UsersPage() {
                   <TableHead>{t("common.name")}</TableHead>
                   <TableHead>{t("common.email")}</TableHead>
                   <TableHead>{t("common.role")}</TableHead>
+                  <TableHead>{t("users.commission")}</TableHead>
                   <TableHead>2FA</TableHead>
                   <TableHead>{t("common.status")}</TableHead>
                   <TableHead>{t("common.actions")}</TableHead>
@@ -143,6 +148,25 @@ export default function UsersPage() {
                           <option key={r} value={r}>{t(`role.${r}`)}</option>
                         ))}
                       </Select>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1" dir="ltr">
+                        <Input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="1"
+                          defaultValue={u.commissionRate ?? 0}
+                          onBlur={(e) => {
+                            const val = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                            if (val !== Number(u.commissionRate ?? 0)) {
+                              patchUser(u.id, { commissionRate: val });
+                            }
+                          }}
+                          className="h-8 w-16 text-xs"
+                        />
+                        <span className="text-xs text-muted-foreground">%</span>
+                      </div>
                     </TableCell>
                     <TableCell>
                       {u.twoFactorEnabled ? <Badge variant="success">{t("settings.enabled")}</Badge> : <Badge variant="secondary">{t("settings.disabled")}</Badge>}
@@ -229,13 +253,19 @@ export default function UsersPage() {
             <Label>{t("auth.password")} *</Label>
             <Input type="password" value={form.password} onChange={set("password")} required minLength={6} />
           </div>
-          <div className="space-y-1">
-            <Label>{t("common.role")}</Label>
-            <Select value={form.role} onChange={set("role")}>
-              {ROLE_LIST.map((r) => (
-                <option key={r} value={r}>{t(`role.${r}`)}</option>
-              ))}
-            </Select>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>{t("common.role")}</Label>
+              <Select value={form.role} onChange={set("role")}>
+                {ROLE_LIST.map((r) => (
+                  <option key={r} value={r}>{t(`role.${r}`)}</option>
+                ))}
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label>{t("users.commission")} (%)</Label>
+              <Input type="number" min="0" max="100" value={form.commissionRate} onChange={set("commissionRate")} dir="ltr" />
+            </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>

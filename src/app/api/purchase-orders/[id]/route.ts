@@ -49,6 +49,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const addToStock = body.addToStock !== false;
       let allReceived = true;
       let anyReceived = false;
+      let receivedValue = 0;
 
       for (const it of items) {
         const delta = Math.min(receiveMap.get(it.id) ?? 0, Math.max(0, it.quantity - (it.received ?? 0)));
@@ -57,6 +58,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         if (newReceived < it.quantity) allReceived = false;
 
         if (delta > 0) {
+          receivedValue += delta * (Number(it.unitCost) || 0);
           await tx.purchaseItem.update({
             where: { id: it.id },
             data: { received: newReceived },
@@ -67,7 +69,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             if (product) {
               const beforeQty = Number(product.quantity) || 0;
               const afterQty = beforeQty + delta;
-              // Weighted average cost price update when unitCost is provided
               const newCost =
                 it.unitCost > 0 && afterQty > 0
                   ? Math.round(((beforeQty * Number(product.costPrice) + delta * it.unitCost) / afterQty) * 100) / 100
@@ -92,6 +93,13 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             }
           }
         }
+      }
+
+      if (receivedValue > 0 && order.supplierId) {
+        await tx.supplier.update({
+          where: { id: order.supplierId },
+          data: { balance: { increment: receivedValue } },
+        });
       }
 
       let nextStatus = body.status ?? order.status;

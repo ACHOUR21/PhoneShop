@@ -14,9 +14,17 @@ import { GET as debtsGET } from "@/app/api/debts/route";
 import { GET as healthGET } from "@/app/api/health/route";
 import { GET as sseStreamGET } from "@/app/api/notifications/stream/route";
 import { POST as importCSVPOST } from "@/app/api/products/import/route";
+import { PATCH as poPATCH } from "@/app/api/purchase-orders/[id]/route";
 import { DELETE as repairPartDELETE, POST as repairPartPOST } from "@/app/api/repairs/[id]/parts/route";
+import { POST as repairStatusPOST } from "@/app/api/repairs/[id]/status/route";
+import { GET as reportsSummaryGET } from "@/app/api/reports/summary/route";
 import { PATCH as salePATCH } from "@/app/api/sales/[id]/route";
 import { POST as salesPOST } from "@/app/api/sales/route";
+import { DELETE as servicesDELETE, GET as servicesGET, POST as servicesPOST } from "@/app/api/services/route";
+import { GET as supplierPaymentsGET, POST as supplierPaymentsPOST } from "@/app/api/suppliers/[id]/payments/route";
+import { GET as tradeInDetailGET } from "@/app/api/trade-ins/[id]/route";
+import { POST as tradeInPOST } from "@/app/api/trade-ins/route";
+import { POST as quoteApprovePOST } from "@/app/api/tracking/[ticket]/approve/route";
 import { GET as trackingGET } from "@/app/api/tracking/[ticket]/route";
 import { generateSecureToken, sha256 } from "@/lib/crypto";
 import { prisma } from "@/lib/prisma";
@@ -230,5 +238,188 @@ describe("API Route Integration Tests", () => {
     const debtsData = await debtsRes.json();
     expect(debtsData.totalReceivables).toBe(13000);
     expect(debtsData.data[0].name).toBe("Nabil Customer");
+  });
+
+  it("Trade-In buyback atomically creates inventory product, IMEI serial, and buyback agreement", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+    const res = await tradeInPOST(
+      jsonReq("http://localhost/api/trade-ins", "POST", {
+        sellerName: "Kamel Seller",
+        sellerPhone: "0559991122",
+        sellerIdNumber: "CNI-109876543",
+        brand: "Apple",
+        model: "iPhone 14 Pro",
+        storage: "256GB",
+        imei: "356938035643809",
+        batteryHealth: 89,
+        buyPrice: 120000,
+        resalePrice: 142000,
+        addToInventory: true,
+      })
+    );
+    expect(res.status).toBe(201);
+    const { tradeIn } = await res.json();
+    expect(tradeIn.productId).toBeTruthy();
+
+    const prod = await prisma.product.findUnique({ where: { id: tradeIn.productId } });
+    expect(prod?.quantity).toBe(1);
+    expect(prod?.sellPrice).toBe(142000);
+
+    const serial = await prisma.serializedItem.findUnique({ where: { imei: "356938035643809" } });
+    expect(serial?.productId).toBe(tradeIn.productId);
+    expect(serial?.status).toBe("IN_STOCK");
+
+    const detailRes = await tradeInDetailGET(new NextRequest(`http://localhost/api/trade-ins/${tradeIn.id}`), {
+      params: Promise.resolve({ id: tradeIn.id }),
+    });
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(detail.tradeIn.sellerIdNumber).toBe("CNI-109876543");
+  });
+
+  it("Online Repair Quote Approval transitions DIAGNOSED repair to IN_REPAIR and records approval", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+    const customer = await prisma.customer.create({
+      data: { name: "Salim Quote", phone: "0558881234" },
+    });
+    const repair = await prisma.repair.create({
+      data: {
+        ticketNumber: "R-QUOTE-901",
+        customerId: customer.id,
+        brand: "Apple",
+        model: "iPhone 13",
+        issue: "Cracked screen",
+        status: "RECEIVED",
+        estimatedCost: 14000,
+      },
+    });
+
+    // Move to DIAGNOSED -> auto-sets quoteStatus to PENDING
+    const diagRes = await repairStatusPOST(
+      jsonReq(`http://localhost/api/repairs/${repair.id}/status`, "POST", { status: "DIAGNOSED", note: "OLED needs replacement" }),
+      { params: Promise.resolve({ id: repair.id }) }
+    );
+    expect(diagRes.status).toBe(200);
+    const diagRepair = await prisma.repair.findUnique({ where: { id: repair.id } });
+    expect(diagRepair?.quoteStatus).toBe("PENDING");
+
+    // Public unauthenticated customer approves quote online
+    mockSession.current = null;
+    const approveRes = await quoteApprovePOST(
+      jsonReq("http://localhost/api/tracking/R-QUOTE-901/approve", "POST", { decision: "APPROVED", note: "Go ahead!" }),
+      { params: Promise.resolve({ ticket: "R-QUOTE-901" }) }
+    );
+    expect(approveRes.status).toBe(200);
+    const approvedData = await approveRes.json();
+    expect(approvedData.repair.quoteStatus).toBe("APPROVED");
+    expect(approvedData.repair.status).toBe("IN_REPAIR");
+
+    // Second submission must fail with 400
+    const repeatRes = await quoteApprovePOST(
+      jsonReq("http://localhost/api/tracking/R-QUOTE-901/approve", "POST", { decision: "REJECTED" }),
+      { params: Promise.resolve({ ticket: "R-QUOTE-901" }) }
+    );
+    expect(repeatRes.status).toBe(400);
+  });
+
+  it("Repair Service Catalog supports create, list, and delete", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+    const createRes = await servicesPOST(
+      jsonReq("http://localhost/api/services", "POST", {
+        name: "Back Glass Laser",
+        deviceType: "phone",
+        defaultPrice: 7500,
+        defaultWarrantyDays: 30,
+        estimatedMinutes: 90,
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const { service } = await createRes.json();
+
+    const listRes = await servicesGET();
+    expect(listRes.status).toBe(200);
+    const { data: services } = await listRes.json();
+    expect(services.some((s: { id: string }) => s.id === service.id)).toBe(true);
+
+    const delRes = await servicesDELETE(new NextRequest(`http://localhost/api/services?id=${service.id}`, { method: "DELETE" }));
+    expect(delRes.status).toBe(200);
+  });
+
+  it("Supplier balance increments on PO receipt and decrements on supplier payment, and technician commissions compute accurately", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+
+    // 1. Supplier PO balance ledger
+    const supplier = await prisma.supplier.create({ data: { name: "Maghreb Parts SARL", phone: "0551234567" } });
+    const product = await prisma.product.findUnique({ where: { sku: "BULK-01" } });
+    const po = await prisma.purchaseOrder.create({
+      data: {
+        poNumber: "PO-TEST-77",
+        supplierId: supplier.id,
+        supplier: supplier.name,
+        status: "ORDERED",
+        subtotal: 24000,
+        items: {
+          create: [{ productId: product!.id, name: product!.name, quantity: 2, unitCost: 12000, total: 24000 }],
+        },
+      },
+      include: { items: true },
+    });
+
+    const receiveRes = await poPATCH(
+      jsonReq(`http://localhost/api/purchase-orders/${po.id}`, "PATCH", {
+        receivedItems: [{ itemId: po.items[0].id, qty: 2 }],
+      }),
+      { params: Promise.resolve({ id: po.id }) }
+    );
+    expect(receiveRes.status).toBe(200);
+    const afterReceive = await prisma.supplier.findUnique({ where: { id: supplier.id } });
+    expect(afterReceive?.balance).toBe(24000);
+
+    const payRes = await supplierPaymentsPOST(
+      jsonReq(`http://localhost/api/suppliers/${supplier.id}/payments`, "POST", {
+        amount: 10000,
+        paymentMethod: "transfer",
+        reference: "VIR-9001",
+      }),
+      { params: Promise.resolve({ id: supplier.id }) }
+    );
+    expect(payRes.status).toBe(201);
+    const payListRes = await supplierPaymentsGET(new NextRequest(`http://localhost/api/suppliers/${supplier.id}/payments`), {
+      params: Promise.resolve({ id: supplier.id }),
+    });
+    expect(payListRes.status).toBe(200);
+    const payList = await payListRes.json();
+    expect(payList.supplier.balance).toBe(14000);
+    expect(payList.payments).toHaveLength(1);
+
+    // 2. Technician commission calculation in reports summary
+    const tech = await prisma.user.create({
+      data: { name: "Reda Tech", email: "reda@shop.dz", password: "hashedpassword", role: "TECHNICIAN", commissionRate: 25 },
+    });
+    const cust = await prisma.customer.create({ data: { name: "Omar Comm", phone: "0553219876" } });
+    await prisma.repair.create({
+      data: {
+        ticketNumber: "R-COMM-01",
+        customerId: cust.id,
+        assignedToId: tech.id,
+        brand: "Xiaomi",
+        model: "Note 13",
+        issue: "Charging IC",
+        status: "DELIVERED",
+        finalCost: 10000,
+        paidAmount: 10000,
+        parts: { create: [{ name: "IC Chip", quantity: 1, unitCost: 2000, unitPrice: 4000, total: 4000 }] },
+      },
+    });
+
+    const summaryRes = await reportsSummaryGET(new NextRequest("http://localhost/api/reports/summary"));
+    expect(summaryRes.status).toBe(200);
+    const summaryData = await summaryRes.json();
+    const redaStats = summaryData.technicianPerformance.find((t: { name: string }) => t.name === "Reda Tech");
+    expect(redaStats).toBeDefined();
+    expect(redaStats.revenue).toBe(10000);
+    expect(redaStats.laborProfit).toBe(8000);
+    expect(redaStats.commissionRate).toBe(25);
+    expect(redaStats.commissionEarned).toBe(2000);
   });
 });

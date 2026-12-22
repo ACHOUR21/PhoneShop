@@ -433,6 +433,50 @@ const en: Record<string, string> = {
   "po.noLowStock": "No low-stock products right now",
   "customers.debts": "Debts & Receivables",
   "customers.totalReceivables": "Total Customer Receivables",
+
+  "nav.tradeIns": "Trade-Ins",
+  "tradeIn.title": "Used Phone Buyback (Trade-In)",
+  "tradeIn.subtitle": "Record used device purchases with seller ID and printable buyback agreement",
+  "tradeIn.new": "New Buyback",
+  "tradeIn.empty": "No trade-in purchases yet",
+  "tradeIn.ref": "Reference",
+  "tradeIn.seller": "Seller",
+  "tradeIn.sellerName": "Seller Full Name",
+  "tradeIn.sellerId": "National ID (CNI / Passport)",
+  "tradeIn.storage": "Storage",
+  "tradeIn.batteryHealth": "Battery Health (%)",
+  "tradeIn.buyPrice": "Buyback Price",
+  "tradeIn.resalePrice": "Resale Price",
+  "tradeIn.autoInventory": "Automatically add device to Inventory with IMEI",
+  "tradeIn.printAgreement": "Print Buyback Agreement",
+  "tradeIn.agreementTitle": "Used Device Buyback Agreement & Ownership Declaration",
+  "tradeIn.legalDeclaration": "I, the undersigned seller, hereby declare that I am the lawful owner of the device described above, that it is free of any theft, lien, or dispute, and I assume full legal responsibility.",
+  "tradeIn.sellerSignature": "Seller Signature",
+  "tradeIn.shopSignature": "Shop Stamp & Signature",
+
+  "quote.pendingTitle": "Repair Quote Awaiting Your Approval",
+  "quote.approveBtn": "Approve Quote — Start Repair",
+  "quote.rejectBtn": "Reject Quote",
+  "quote.PENDING": "Quote Pending",
+  "quote.APPROVED": "Quote Approved",
+  "quote.REJECTED": "Quote Rejected",
+
+  "services.title": "Repair Service Catalog",
+  "services.subtitle": "Reusable repair presets for fast ticket creation",
+  "services.preset": "Quick Service Preset (optional)",
+  "services.pickPreset": "Pick a service preset...",
+
+  "inventory.printLabel": "Print Barcode Label",
+  "repairs.deviceSticker": "Device Sticker",
+
+  "users.commission": "Commission",
+  "reports.laborProfit": "Labor Profit",
+  "reports.commission": "Commission",
+
+  "suppliers.balance": "Balance Due",
+  "suppliers.payments": "Supplier Payments",
+  "suppliers.recordPayment": "Record Supplier Payment",
+  "suppliers.reference": "Reference / Receipt #",
 };
 
 export default en;

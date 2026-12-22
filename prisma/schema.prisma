@@ -24,6 +24,7 @@ model User {
   twoFactorEnabled       Boolean   @default(false)
   twoFactorSecret        String?
   twoFactorRecoveryCodes String?   // JSON array of hashed recovery codes
+  commissionRate         Float     @default(0) // Technician commission percentage (0-100)
   language               String    @default("ar")
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
@@ -39,6 +40,8 @@ model User {
   stockMovements    StockMovement[]
   cashShifts        CashShift[]
   auditLogs         AuditLog[]
+  tradeIns          TradeIn[]
+  supplierPayments  SupplierPayment[]
 }
 
 model Session {
@@ -78,35 +81,37 @@ model Customer {
 }
 
 model Repair {
-  id             String    @id @default(cuid())
-  ticketNumber   String    @unique
-  customerId     String
-  customer       Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  deviceType     String    @default("phone") // phone | tablet | laptop | watch | accessory | other
-  brand          String    @default("")
-  model          String    @default("")
-  serial         String?
-  passcode       String?
-  accessories    String?
-  conditionNotes String?
-  issue          String
-  diagnosis      String?
-  status         String    @default("RECEIVED") // RECEIVED|DIAGNOSED|IN_REPAIR|WAITING_PARTS|READY|DELIVERED|CANCELLED
-  priority       String    @default("MEDIUM")   // LOW|MEDIUM|HIGH|URGENT
-  assignedToId   String?
-  assignedTo     User?     @relation("AssignedRepairs", fields: [assignedToId], references: [id])
-  estimatedCost  Float     @default(0)
-  finalCost      Float     @default(0)
-  deposit        Float     @default(0)
-  paidAmount     Float     @default(0)
-  paymentStatus  String    @default("UNPAID")   // UNPAID | PARTIAL | PAID
-  paymentMethod  String?
-  warrantyDays   Int       @default(0)
-  dueDate        DateTime?
-  returnedAt     DateTime?
-  notes          String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  ticketNumber     String    @unique
+  customerId       String
+  customer         Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  deviceType       String    @default("phone") // phone | tablet | laptop | watch | accessory | other
+  brand            String    @default("")
+  model            String    @default("")
+  serial           String?
+  passcode         String?
+  accessories      String?
+  conditionNotes   String?
+  issue            String
+  diagnosis        String?
+  status           String    @default("RECEIVED") // RECEIVED|DIAGNOSED|IN_REPAIR|WAITING_PARTS|READY|DELIVERED|CANCELLED
+  priority         String    @default("MEDIUM")   // LOW|MEDIUM|HIGH|URGENT
+  assignedToId     String?
+  assignedTo       User?     @relation("AssignedRepairs", fields: [assignedToId], references: [id])
+  estimatedCost    Float     @default(0)
+  finalCost        Float     @default(0)
+  deposit          Float     @default(0)
+  paidAmount       Float     @default(0)
+  paymentStatus    String    @default("UNPAID")   // UNPAID | PARTIAL | PAID
+  paymentMethod    String?
+  warrantyDays     Int       @default(0)
+  quoteStatus      String    @default("NONE")     // NONE | PENDING | APPROVED | REJECTED
+  quoteRespondedAt DateTime?
+  dueDate          DateTime?
+  returnedAt       DateTime?
+  notes            String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   history        RepairStatusHistory[]
   parts          RepairPart[]
@@ -359,4 +364,55 @@ model AuditLog {
 model Setting {
   key   String @id
   value String
+}
+
+model TradeIn {
+  id              String   @id @default(cuid())
+  referenceNumber String   @unique
+  sellerName      String
+  sellerPhone     String
+  sellerIdNumber  String
+  brand           String
+  model           String
+  storage         String?
+  color           String?
+  imei            String   @unique
+  batteryHealth   Int?
+  conditionNotes  String?
+  buyPrice        Float    @default(0)
+  resalePrice     Float    @default(0)
+  paymentMethod   String   @default("cash")
+  status          String   @default("IN_STOCK") // IN_STOCK | SOLD | RETURNED
+  productId       String?
+  createdById     String?
+  createdBy       User?    @relation(fields: [createdById], references: [id])
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model RepairService {
+  id                  String   @id @default(cuid())
+  name                String
+  deviceType          String   @default("phone")
+  defaultPrice        Float    @default(0)
+  defaultWarrantyDays Int      @default(30)
+  estimatedMinutes    Int      @default(60)
+  active              Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model SupplierPayment {
+  id            String   @id @default(cuid())
+  supplierId    String
+  supplier      Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  amount        Float    @default(0)
+  paymentMethod String   @default("cash")
+  reference     String?
+  notes         String?
+  paidAt        DateTime @default(now())
+  createdById   String?
+  createdBy     User?    @relation(fields: [createdById], references: [id])
+  createdAt     DateTime @default(now())
 }

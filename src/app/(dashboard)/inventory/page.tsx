@@ -1,10 +1,11 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Barcode, History, Package, Pencil, Plus, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Barcode, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { BarcodeSvg } from "@/components/ui/barcode-svg";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
@@ -69,6 +70,7 @@ export default function InventoryPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [importCsv, setImportCsv] = useState("");
   const [importing, setImporting] = useState(false);
+  const [labelProduct, setLabelProduct] = useState<ProductRow | null>(null);
 
   async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -345,6 +347,14 @@ export default function InventoryPage() {
                       <Button
                         size="icon-sm"
                         variant="ghost"
+                        title={t("inventory.printLabel")}
+                        onClick={() => setLabelProduct(p)}
+                      >
+                        <Printer className="size-4" />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
                         title={t("inventory.movements")}
                         onClick={() => {
                           setDetailProductId(p.id);
@@ -596,6 +606,29 @@ export default function InventoryPage() {
             </Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      <Dialog open={!!labelProduct} onOpenChange={(o) => !o && setLabelProduct(null)}>
+        <DialogHeader className="no-print">
+          <DialogTitle>{t("inventory.printLabel")}</DialogTitle>
+        </DialogHeader>
+        {labelProduct && (
+          <div className="mx-auto w-full max-w-[280px] rounded-lg border-2 border-dashed bg-white p-3 text-center text-black">
+            <p className="truncate text-xs font-bold">{labelProduct.name}</p>
+            {labelProduct.brand && <p className="text-[10px] text-neutral-600">{labelProduct.brand}</p>}
+            <div className="my-2">
+              <BarcodeSvg value={labelProduct.sku} height={44} />
+            </div>
+            <p className="text-base font-black">{formatCurrency(labelProduct.sellPrice)}</p>
+          </div>
+        )}
+        <DialogFooter className="no-print">
+          <Button type="button" variant="outline" onClick={() => setLabelProduct(null)}>{t("common.close")}</Button>
+          <Button type="button" onClick={() => window.print()}>
+            <Printer className="size-4" />
+            {t("common.print")}
+          </Button>
+        </DialogFooter>
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>

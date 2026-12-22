@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.repair.findMany({
       where: { createdAt: { gte: fromDate, lte: toDate }, status: { not: "CANCELLED" } },
-      include: { parts: true, assignedTo: { select: { id: true, name: true } } },
+      include: { parts: true, assignedTo: { select: { id: true, name: true, commissionRate: true } } },
     }),
     prisma.expense.findMany({
       where: { date: { gte: fromDate, lte: toDate } },
@@ -70,20 +70,38 @@ export async function GET(req: NextRequest) {
 
   let repairRevenue = 0;
   let partsCogs = 0;
-  const techMap = new Map<string, { name: string; total: number; completed: number; revenue: number }>();
+  const techMap = new Map<
+    string,
+    { name: string; total: number; completed: number; revenue: number; laborProfit: number; commissionRate: number; commissionEarned: number }
+  >();
 
   for (const r of repairs) {
     const rev = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
     repairRevenue += rev;
     touchDay(r.createdAt).repairs += rev;
+    let repairPartsCost = 0;
     for (const p of (r.parts ?? []) as { quantity: number; unitCost: number }[]) {
-      partsCogs += (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
+      const c = (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
+      partsCogs += c;
+      repairPartsCost += c;
     }
     const techName = r.assignedTo?.name ?? "Unassigned";
-    const cur = techMap.get(techName) ?? { name: techName, total: 0, completed: 0, revenue: 0 };
+    const rate = Number(r.assignedTo?.commissionRate ?? 0) || 0;
+    const labor = Math.max(0, rev - repairPartsCost);
+    const cur = techMap.get(techName) ?? {
+      name: techName,
+      total: 0,
+      completed: 0,
+      revenue: 0,
+      laborProfit: 0,
+      commissionRate: rate,
+      commissionEarned: 0,
+    };
     cur.total += 1;
     if (r.status === "READY" || r.status === "DELIVERED") cur.completed += 1;
     cur.revenue += rev;
+    cur.laborProfit += labor;
+    cur.commissionEarned = Math.round(cur.laborProfit * (cur.commissionRate / 100));
     techMap.set(techName, cur);
   }
 

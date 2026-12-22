@@ -26,6 +26,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       where: { id },
       data: {
         status: toStatus,
+        quoteStatus: toStatus === "DIAGNOSED" && (!repair.quoteStatus || repair.quoteStatus === "NONE") ? "PENDING" : repair.quoteStatus,
         returnedAt: toStatus === "DELIVERED" ? new Date() : repair.returnedAt,
         history: {
           create: { fromStatus: repair.status, toStatus, changedById: auth.userId, note: parsed.data.note || null },

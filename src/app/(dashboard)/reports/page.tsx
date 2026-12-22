@@ -226,19 +226,38 @@ export default function ReportsPage() {
                       <TableHead>{t("nav.repairs")}</TableHead>
                       <TableHead>{t("status.READY")}</TableHead>
                       <TableHead>{t("reports.totalRevenue")}</TableHead>
+                      <TableHead>{t("reports.laborProfit")}</TableHead>
+                      <TableHead>{t("reports.commission")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(data.technicianPerformance ?? []).map((tech: { name: string; total: number; completed: number; revenue: number }) => (
-                      <TableRow key={tech.name}>
-                        <TableCell className="font-medium text-xs">{tech.name}</TableCell>
-                        <TableCell className="text-xs">{tech.total}</TableCell>
-                        <TableCell className="text-xs">{tech.completed}</TableCell>
-                        <TableCell className="text-xs font-semibold">{formatCurrency(tech.revenue)}</TableCell>
-                      </TableRow>
-                    ))}
+                    {(data.technicianPerformance ?? []).map(
+                      (tech: {
+                        name: string;
+                        total: number;
+                        completed: number;
+                        revenue: number;
+                        laborProfit?: number;
+                        commissionRate?: number;
+                        commissionEarned?: number;
+                      }) => (
+                        <TableRow key={tech.name}>
+                          <TableCell className="font-medium text-xs">{tech.name}</TableCell>
+                          <TableCell className="text-xs">{tech.total}</TableCell>
+                          <TableCell className="text-xs">{tech.completed}</TableCell>
+                          <TableCell className="text-xs font-semibold">{formatCurrency(tech.revenue)}</TableCell>
+                          <TableCell className="text-xs">{formatCurrency(tech.laborProfit ?? 0)}</TableCell>
+                          <TableCell className="text-xs font-semibold text-emerald-600">
+                            {formatCurrency(tech.commissionEarned ?? 0)}
+                            {Number(tech.commissionRate ?? 0) > 0 && (
+                              <span className="ms-1 text-[10px] text-muted-foreground">({tech.commissionRate}%)</span>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      )
+                    )}
                     {(!data.technicianPerformance || data.technicianPerformance.length === 0) && (
-                      <TableRow><TableCell colSpan={4} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
+                      <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
                     )}
                   </TableBody>
                 </Table>

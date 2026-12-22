@@ -20,6 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tick
       deviceType: true,
       brand: true,
       model: true,
+      diagnosis: true,
       status: true,
       priority: true,
       createdAt: true,
@@ -30,6 +31,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tick
       paidAmount: true,
       paymentStatus: true,
       warrantyDays: true,
+      quoteStatus: true,
+      quoteRespondedAt: true,
       history: { select: { id: true, toStatus: true, createdAt: true }, orderBy: { createdAt: "asc" } },
     },
   });

@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
   const auth = await requirePermissionApi("users.manage");
   if (isAuthResponse(auth)) return auth;
   const users = await prisma.user.findMany({
-    select: { id: true, name: true, email: true, role: true, active: true, twoFactorEnabled: true, createdAt: true },
+    select: { id: true, name: true, email: true, role: true, active: true, twoFactorEnabled: true, commissionRate: true, createdAt: true },
     orderBy: { createdAt: "asc" },
   });
   return ok({ users });
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { name, email, password, role } = body;
+    const { name, email, password, role, commissionRate } = body;
     if (!name || !email || !password) return fail("Name, email and password are required", 422);
     const existing = await prisma.user.findUnique({ where: { email: String(email).toLowerCase() } });
     if (existing) return fail("Email already in use", 409);
@@ -44,8 +44,9 @@ export async function POST(req: NextRequest) {
         email: String(email).toLowerCase(),
         password: await bcrypt.hash(String(password), 10),
         role: ["ADMIN", "MANAGER", "TECHNICIAN", "CASHIER", "VIEWER"].includes(role) ? role : "CASHIER",
+        commissionRate: Math.min(100, Math.max(0, Number(commissionRate) || 0)),
       },
-      select: { id: true, name: true, email: true, role: true },
+      select: { id: true, name: true, email: true, role: true, commissionRate: true },
     });
     return ok({ user }, 201);
   } catch (e) {

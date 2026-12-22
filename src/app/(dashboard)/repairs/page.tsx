@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightCircle, FileText, LayoutGrid, List, Plus, Search, Trash2, UserPlus } from "lucide-react";
+import { ArrowRightCircle, FileText, LayoutGrid, List, Plus, Search, Tag, Trash2, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { DEVICE_TYPES, REPAIR_PRIORITIES, REPAIR_STATUSES, STATUS_TRANSITIONS, normalizeStatus, type RepairStatus } from "@/lib/constants";
-import { formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 
 const KANBAN_COLUMNS: RepairStatus[] = ["RECEIVED", "DIAGNOSED", "IN_REPAIR", "WAITING_PARTS", "READY"];
 
@@ -31,6 +31,14 @@ interface RepairRow {
   createdAt: string;
   customer: { name: string; phone: string };
   assignedTo: { name: string } | null;
+}
+
+interface ServicePreset {
+  id: string;
+  name: string;
+  deviceType: string;
+  defaultPrice: number;
+  defaultWarrantyDays: number;
 }
 
 const EMPTY_FORM = {
@@ -54,6 +62,7 @@ const EMPTY_FORM = {
 export default function RepairsPage() {
   const { t } = useTranslation();
   const canCreate = usePermission("repairs.create");
+  const canEdit = usePermission("repairs.edit");
   const canStatus = usePermission("repairs.status");
   const canDelete = usePermission("repairs.delete");
   const queryClient = useQueryClient();
@@ -65,6 +74,8 @@ export default function RepairsPage() {
   const [page, setPage] = useState(1);
 
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [servicesOpen, setServicesOpen] = useState(false);
+  const [newService, setNewService] = useState({ name: "", deviceType: "phone", defaultPrice: "0", defaultWarrantyDays: "30" });
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
 
@@ -97,6 +108,41 @@ export default function RepairsPage() {
     queryKey: ["staff-list"],
     queryFn: async () => (await fetch("/api/users?basic=1")).json(),
   });
+
+  const { data: servicesData } = useQuery({
+    queryKey: ["repair-services"],
+    queryFn: async () => (await fetch("/api/services")).json(),
+  });
+  const services: ServicePreset[] = servicesData?.data ?? [];
+
+  async function handleAddService(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await fetch("/api/services", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newService.name,
+        deviceType: newService.deviceType,
+        defaultPrice: Number(newService.defaultPrice) || 0,
+        defaultWarrantyDays: Number(newService.defaultWarrantyDays) || 0,
+      }),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    toast.success(t("common.saved"));
+    setNewService({ name: "", deviceType: "phone", defaultPrice: "0", defaultWarrantyDays: "30" });
+    queryClient.invalidateQueries({ queryKey: ["repair-services"] });
+  }
+
+  async function handleDeleteService(id: string) {
+    const res = await fetch(`/api/services?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      toast.success(t("common.deleted"));
+      queryClient.invalidateQueries({ queryKey: ["repair-services"] });
+    }
+  }
 
   const set = (k: keyof typeof form) => (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
@@ -201,6 +247,12 @@ export default function RepairsPage() {
                 <LayoutGrid className="size-4" />
               </Button>
             </div>
+            {canEdit && (
+              <Button variant="outline" size="sm" onClick={() => setServicesOpen(true)}>
+                <Tag className="size-4" />
+                {t("services.title")}
+              </Button>
+            )}
             {canCreate && (
               <Button onClick={() => setDialogOpen(true)}>
                 <Plus className="size-4" />
@@ -441,6 +493,30 @@ export default function RepairsPage() {
             <Input value={form.conditionNotes} onChange={set("conditionNotes")} />
           </div>
           <div className="space-y-1 sm:col-span-2">
+            <Label>{t("services.preset")}</Label>
+            <Select
+              value=""
+              onChange={(e) => {
+                const svc = services.find((s) => s.id === e.target.value);
+                if (!svc) return;
+                setForm((f) => ({
+                  ...f,
+                  deviceType: svc.deviceType,
+                  issue: f.issue ? `${f.issue} / ${svc.name}` : svc.name,
+                  estimatedCost: String(svc.defaultPrice),
+                  warrantyDays: String(svc.defaultWarrantyDays),
+                }));
+              }}
+            >
+              <option value="">— {t("services.pickPreset")} —</option>
+              {services.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({formatCurrency(s.defaultPrice)})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="space-y-1 sm:col-span-2">
             <Label>{t("repairs.issue")} *</Label>
             <Textarea value={form.issue} onChange={set("issue")} required rows={2} />
           </div>
@@ -470,6 +546,58 @@ export default function RepairsPage() {
             <Button type="submit">{t("common.create")}</Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      {/* Service Catalog dialog */}
+      <Dialog open={servicesOpen} onOpenChange={setServicesOpen} className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{t("services.title")}</DialogTitle>
+          <DialogDescription>{t("services.subtitle")}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleAddService} className="grid grid-cols-12 gap-2">
+          <Input
+            className="col-span-5"
+            placeholder={t("common.name")}
+            value={newService.name}
+            onChange={(e) => setNewService((s) => ({ ...s, name: e.target.value }))}
+            required
+          />
+          <Input
+            className="col-span-3"
+            type="number"
+            min="0"
+            placeholder={t("sales.unitPrice")}
+            value={newService.defaultPrice}
+            onChange={(e) => setNewService((s) => ({ ...s, defaultPrice: e.target.value }))}
+          />
+          <Input
+            className="col-span-2"
+            type="number"
+            min="0"
+            placeholder={t("common.days")}
+            value={newService.defaultWarrantyDays}
+            onChange={(e) => setNewService((s) => ({ ...s, defaultWarrantyDays: e.target.value }))}
+          />
+          <Button type="submit" size="sm" className="col-span-2">
+            <Plus className="size-4" />
+          </Button>
+        </form>
+        <div className="mt-3 max-h-64 space-y-2 overflow-y-auto text-sm">
+          {services.map((s) => (
+            <div key={s.id} className="flex items-center justify-between rounded-lg border p-2.5">
+              <div>
+                <p className="font-medium">{s.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {formatCurrency(s.defaultPrice)} · {s.defaultWarrantyDays} {t("common.days")}
+                </p>
+              </div>
+              <Button size="icon-sm" variant="ghost" onClick={() => handleDeleteService(s.id)}>
+                <Trash2 className="size-3.5 text-destructive" />
+              </Button>
+            </div>
+          ))}
+          {services.length === 0 && <p className="py-4 text-center text-xs text-muted-foreground">{t("common.noResults")}</p>}
+        </div>
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>

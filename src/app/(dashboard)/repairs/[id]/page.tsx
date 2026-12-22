@@ -1,12 +1,13 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Camera, CreditCard, FileText, MessageCircle, Package, Plus, Printer, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, CreditCard, FileText, MessageCircle, Package, Plus, Printer, Tag, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
+import { BarcodeSvg } from "@/components/ui/barcode-svg";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -30,6 +31,7 @@ export default function RepairDetailPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [partOpen, setPartOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
+  const [stickerOpen, setStickerOpen] = useState(false);
 
   const [newStatus, setNewStatus] = useState("");
   const [note, setNote] = useState("");
@@ -305,6 +307,10 @@ export default function RepairDetailPage() {
               </Button>
             </a>
           )}
+          <Button variant="outline" size="sm" onClick={() => setStickerOpen(true)}>
+            <Tag className="size-4" />
+            {t("repairs.deviceSticker")}
+          </Button>
           <Button variant="outline" size="sm" onClick={() => window.print()}>
             <Printer className="size-4" />
             {t("common.print")}
@@ -348,6 +354,11 @@ export default function RepairDetailPage() {
                   <Badge variant={repair.paymentStatus === "PAID" ? "success" : repair.paymentStatus === "PARTIAL" ? "warning" : "secondary"}>
                     {t(`payStatus.${repair.paymentStatus ?? "UNPAID"}`)}
                   </Badge>
+                  {repair.quoteStatus && repair.quoteStatus !== "NONE" && (
+                    <Badge variant={repair.quoteStatus === "APPROVED" ? "success" : repair.quoteStatus === "REJECTED" ? "destructive" : "warning"}>
+                      {t(`quote.${repair.quoteStatus}`)}
+                    </Badge>
+                  )}
                 </div>
               </div>
             </CardHeader>
@@ -750,6 +761,40 @@ export default function RepairDetailPage() {
             <Button type="submit">{t("common.save")}</Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      {/* Compact Thermal Device Workshop Sticker Dialog */}
+      <Dialog open={stickerOpen} onOpenChange={setStickerOpen}>
+        <DialogHeader className="no-print">
+          <DialogTitle>{t("repairs.deviceSticker")}</DialogTitle>
+        </DialogHeader>
+        <div className="mx-auto w-full max-w-[300px] rounded-lg border-2 border-dashed bg-white p-3 text-black">
+          <div className="flex items-start justify-between gap-2 border-b border-black/20 pb-2">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wide">{shop?.shop_name || "PhoneShop Pro"}</p>
+              <p className="font-mono text-sm font-black" dir="ltr">{repair.ticketNumber}</p>
+            </div>
+            {qrCode && <img src={qrCode} alt="QR" className="size-14 shrink-0" />}
+          </div>
+          <div className="mt-2 space-y-1 text-xs">
+            <p className="truncate font-bold">{repair.customer?.name}</p>
+            <p className="font-mono text-[11px]" dir="ltr">{repair.customer?.phone}</p>
+            <p className="truncate text-[11px]">{repair.brand} {repair.model}</p>
+            {repair.passcode && (
+              <p className="font-mono text-[11px] font-bold" dir="ltr">PIN: {repair.passcode}</p>
+            )}
+          </div>
+          <div className="mt-2 border-t border-black/20 pt-1">
+            <BarcodeSvg value={repair.ticketNumber} height={36} />
+          </div>
+        </div>
+        <DialogFooter className="no-print">
+          <Button type="button" variant="outline" onClick={() => setStickerOpen(false)}>{t("common.close")}</Button>
+          <Button type="button" onClick={() => window.print()}>
+            <Printer className="size-4" />
+            {t("common.print")}
+          </Button>
+        </DialogFooter>
       </Dialog>
     </div>
   );

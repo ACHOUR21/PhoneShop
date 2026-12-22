@@ -1,11 +1,13 @@
 "use client";
 
-import { PackageSearch, Smartphone } from "lucide-react";
+import { CheckCircle2, PackageSearch, Smartphone, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
+import { toast } from "sonner";
 import { LanguageSwitcher } from "@/components/layout/language-switcher";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,6 +20,7 @@ interface TrackResult {
   deviceType: string;
   brand: string;
   model: string;
+  diagnosis?: string | null;
   status: string;
   priority: string;
   createdAt: string;
@@ -27,6 +30,7 @@ interface TrackResult {
   deposit: number;
   paidAmount?: number;
   warrantyDays?: number;
+  quoteStatus?: string;
   history: { id: string; toStatus: string; createdAt: string }[];
 }
 
@@ -37,6 +41,7 @@ function TrackingContent() {
 
   const [ticket, setTicket] = useState(initialTicket);
   const [loading, setLoading] = useState(false);
+  const [submittingQuote, setSubmittingQuote] = useState(false);
   const [result, setResult] = useState<TrackResult | null>(null);
   const [shop, setShop] = useState<{ name?: string; phone?: string; address?: string } | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -89,9 +94,36 @@ function TrackingContent() {
     lookup(ticket);
   }
 
+  async function respondToQuote(decision: "APPROVED" | "REJECTED") {
+    if (!result) return;
+    setSubmittingQuote(true);
+    try {
+      const res = await fetch(`/api/tracking/${encodeURIComponent(result.ticketNumber)}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Failed" });
+        return;
+      }
+      toast.success(t("common.saved"));
+      lookup(result.ticketNumber);
+    } finally {
+      setSubmittingQuote(false);
+    }
+  }
+
   const paid = result ? Math.max(result.paidAmount ?? 0, result.deposit ?? 0) : 0;
   const bill = result ? result.finalCost || result.estimatedCost : 0;
   const balance = Math.max(0, bill - paid);
+  const canRespondQuote =
+    result &&
+    bill > 0 &&
+    (result.status === "DIAGNOSED" || result.quoteStatus === "PENDING") &&
+    result.quoteStatus !== "APPROVED" &&
+    result.quoteStatus !== "REJECTED";
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-primary/5 via-background to-background">
@@ -148,10 +180,34 @@ function TrackingContent() {
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <CardTitle className="font-mono" dir="ltr">{result.ticketNumber}</CardTitle>
-                <RepairStatusBadge status={result.status} />
+                <div className="flex items-center gap-2">
+                  <RepairStatusBadge status={result.status} />
+                  {result.quoteStatus === "APPROVED" && <Badge variant="success">{t("quote.APPROVED")}</Badge>}
+                  {result.quoteStatus === "REJECTED" && <Badge variant="destructive">{t("quote.REJECTED")}</Badge>}
+                </div>
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              {canRespondQuote && (
+                <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-3">
+                  <p className="font-semibold text-sm">{t("quote.pendingTitle")}</p>
+                  {result.diagnosis && <p className="text-xs text-muted-foreground">{result.diagnosis}</p>}
+                  <p className="text-base font-bold text-primary">
+                    {t("repairs.estimatedCost")}: {formatCurrency(bill)}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => respondToQuote("APPROVED")} disabled={submittingQuote}>
+                      <CheckCircle2 className="size-4" />
+                      {t("quote.approveBtn")}
+                    </Button>
+                    <Button size="sm" variant="destructive" onClick={() => respondToQuote("REJECTED")} disabled={submittingQuote}>
+                      <XCircle className="size-4" />
+                      {t("quote.rejectBtn")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid gap-3 text-sm sm:grid-cols-2">
                 <div>
                   <p className="text-muted-foreground">{t("repairs.device")}</p>

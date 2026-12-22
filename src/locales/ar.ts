@@ -433,6 +433,50 @@ const ar: Record<string, string> = {
   "po.noLowStock": "لا توجد منتجات منخفضة المخزون حالياً",
   "customers.debts": "الديون والمستحقات",
   "customers.totalReceivables": "إجمالي المستحقات لدى الزبائن",
+
+  "nav.tradeIns": "شراء المستعمل",
+  "tradeIn.title": "شراء الهواتف المستعملة (Trade-In)",
+  "tradeIn.subtitle": "تسجيل شراء الأجهزة المستعملة مع بطاقة الهوية وعقد الشراء القانوني",
+  "tradeIn.new": "تسجيل شراء جهاز",
+  "tradeIn.empty": "لا توجد عمليات شراء مستعمل بعد",
+  "tradeIn.ref": "رقم العملية",
+  "tradeIn.seller": "البائع",
+  "tradeIn.sellerName": "اسم البائع الكامل",
+  "tradeIn.sellerId": "رقم بطاقة التعريف الوطنية (CNI)",
+  "tradeIn.storage": "السعة التخزينية",
+  "tradeIn.batteryHealth": "صحة البطارية (%)",
+  "tradeIn.buyPrice": "سعر الشراء",
+  "tradeIn.resalePrice": "سعر إعادة البيع",
+  "tradeIn.autoInventory": "إضافة الجهاز تلقائياً إلى المخزون مع IMEI",
+  "tradeIn.printAgreement": "طباعة عقد الشراء",
+  "tradeIn.agreementTitle": "عقد شراء جهاز مستعمل وإقرار ملكية",
+  "tradeIn.legalDeclaration": "أُقرّ أنا البائع المذكور أعلاه بأن الجهاز الموصوف في هذا العقد ملكي الخاص، وأنه غير مسروق ولا محل نزاع أو رهن، وأتحمل كامل المسؤولية القانونية عن ذلك.",
+  "tradeIn.sellerSignature": "توقيع وبصمة البائع",
+  "tradeIn.shopSignature": "ختم وتوقيع المتجر",
+
+  "quote.pendingTitle": "عرض سعر الصيانة بانتظار موافقتك",
+  "quote.approveBtn": "أوافق على التكلفة — ابدأ الصيانة",
+  "quote.rejectBtn": "رفض التكلفة",
+  "quote.PENDING": "عرض سعر بانتظار الموافقة",
+  "quote.APPROVED": "تمت الموافقة على التكلفة",
+  "quote.REJECTED": "تم رفض التكلفة",
+
+  "services.title": "كتالوج أسعار الصيانة",
+  "services.subtitle": "خدمات صيانة جاهزة لتعبئة التذاكر بسرعة",
+  "services.preset": "خدمة جاهزة (اختياري)",
+  "services.pickPreset": "اختر خدمة من الكتالوج...",
+
+  "inventory.printLabel": "طباعة ملصق الباركود",
+  "repairs.deviceSticker": "ملصق الورشة للجهاز",
+
+  "users.commission": "العمولة",
+  "reports.laborProfit": "ربح اليد العاملة",
+  "reports.commission": "عمولة الفني",
+
+  "suppliers.balance": "الرصيد المستحق",
+  "suppliers.payments": "دفعات المورد",
+  "suppliers.recordPayment": "تسجيل دفعة للمورد",
+  "suppliers.reference": "رقم الوصل / المرجع",
 };
 
 export default ar;

@@ -433,6 +433,50 @@ const fr: Record<string, string> = {
   "po.noLowStock": "Aucun produit en stock bas",
   "customers.debts": "Dettes & Créances",
   "customers.totalReceivables": "Total des créances clients",
+
+  "nav.tradeIns": "Reprises",
+  "tradeIn.title": "Rachat d'occasion (Trade-In)",
+  "tradeIn.subtitle": "Enregistrer les rachats avec pièce d'identité et contrat de cession imprimable",
+  "tradeIn.new": "Nouveau rachat",
+  "tradeIn.empty": "Aucun rachat enregistré",
+  "tradeIn.ref": "Référence",
+  "tradeIn.seller": "Vendeur",
+  "tradeIn.sellerName": "Nom complet du vendeur",
+  "tradeIn.sellerId": "N° Pièce d'identité (CNI)",
+  "tradeIn.storage": "Stockage",
+  "tradeIn.batteryHealth": "Santé batterie (%)",
+  "tradeIn.buyPrice": "Prix d'achat",
+  "tradeIn.resalePrice": "Prix de revente",
+  "tradeIn.autoInventory": "Ajouter automatiquement au stock avec l'IMEI",
+  "tradeIn.printAgreement": "Imprimer le contrat",
+  "tradeIn.agreementTitle": "Contrat de rachat d'appareil d'occasion et déclaration de propriété",
+  "tradeIn.legalDeclaration": "Je soussigné(e), vendeur désigné ci-dessus, déclare sur l'honneur être le propriétaire légitime de l'appareil décrit, qu'il n'est ni volé ni gagé, et j'assume l'entière responsabilité légale.",
+  "tradeIn.sellerSignature": "Signature du vendeur",
+  "tradeIn.shopSignature": "Cachet & signature boutique",
+
+  "quote.pendingTitle": "Devis de réparation en attente de votre accord",
+  "quote.approveBtn": "Accepter le devis — Lancer la réparation",
+  "quote.rejectBtn": "Refuser le devis",
+  "quote.PENDING": "Devis en attente",
+  "quote.APPROVED": "Devis accepté",
+  "quote.REJECTED": "Devis refusé",
+
+  "services.title": "Catalogue des prestations",
+  "services.subtitle": "Tarifs prédéfinis pour créer les tickets rapidement",
+  "services.preset": "Prestation prédéfinie (optionnel)",
+  "services.pickPreset": "Choisir une prestation...",
+
+  "inventory.printLabel": "Imprimer étiquette code-barres",
+  "repairs.deviceSticker": "Étiquette atelier",
+
+  "users.commission": "Commission",
+  "reports.laborProfit": "Marge main-d'œuvre",
+  "reports.commission": "Commission",
+
+  "suppliers.balance": "Solde dû",
+  "suppliers.payments": "Paiements fournisseur",
+  "suppliers.recordPayment": "Enregistrer un paiement",
+  "suppliers.reference": "Référence / N° reçu",
 };
 
 export default fr;

@@ -57,4 +57,16 @@ Work Log:
 - Phase 3 (Repairs Workshop & POS): Added RepairPart inventory linkage (/api/repairs/[id]/parts), repair payments (/api/repairs/[id]/payment), intake fields (passcode, accessories, condition, warranty), QR tracking code on tickets + ?ticket= auto-lookup on /tracking, WhatsApp notifications, quick-add customer; upgraded POS with barcode/SKU scan, TVA tax, custom items, IMEI capture, printable receipts, refunds/stock restoration (/api/sales/[id]), credit settlement.
 - Phase 4 (Analytics, Cash Shifts & Settings): Added CashShift open/close Z-reports (/api/cash-shifts), fixed dashboard revenue/profit to include repairs & deduct COGS, built interactive P&L Reports dashboard (/api/reports/summary) with Recharts & date-filtered CSV exports, added DB-backed Shop Settings (/api/settings) and JSON Backup export (/api/backup), full trilingual (ar/en/fr) parity.
 - Phase 5 (Audit & QA): Added AuditLog (/api/audit-logs) + Users admin password/2FA reset, added tsc + eslint to CI, expanded Vitest coverage with security, crypto, SQLite integration, and locale parity tests.
+---
+Task ID: v0.4-wave3
+Agent: Antigravity
+Task: Commercial Phone-Shop Features (Trade-In, Quote Approval, Service Catalog, Stickers, Commissions, Supplier Payments)
 
+Work Log:
+- Trade-In / Used Phone Buyback: Added TradeIn model, /api/trade-ins & /api/trade-ins/[id], /trade-ins CRUD page with seller CNI, automatic inventory + IMEI serial ingestion, and printable Legal Buyback Agreement.
+- Online Repair Quote Approval: Added Repair.quoteStatus & quoteRespondedAt, public rate-limited /api/tracking/[ticket]/approve endpoint with auto DIAGNOSED -> IN_REPAIR transition, SSE alert, history logging, and interactive quote review banner on /tracking.
+- Repair Service Catalog: Added RepairService model, /api/services CRUD, seeded presets, management modal & preset quick-fill selector in New Repair form.
+- Printable Barcode & Device Stickers: Added zero-dependency Code-39 BarcodeSvg component, printable thermal SKU labels in /inventory, and compact workshop device stickers (Ticket, Customer, Passcode, Barcode, QR) in /repairs/[id].
+- Technician Commissions: Added User.commissionRate (%), inline commission editing in /users, and laborProfit + commissionEarned calculation in /api/reports/summary and /reports.
+- Supplier Payments Ledger: Added SupplierPayment model, auto-incrementing Supplier.balance on PO receipt, /api/suppliers/[id]/payments ledger API, and balance + payments modal in /suppliers.
+- Trilingual Parity & Tests: Added all Wave 3 ar/en/fr keys and expanded Vitest integration tests covering all new workflows.

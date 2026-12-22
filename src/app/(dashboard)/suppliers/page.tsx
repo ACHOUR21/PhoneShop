@@ -1,18 +1,20 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Building2, CreditCard, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input, Label, Textarea } from "@/components/ui/input";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
-import { formatDate } from "@/lib/utils";
+import { PAYMENT_METHODS } from "@/lib/constants";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface SupplierRow {
   id: string;
@@ -22,6 +24,7 @@ interface SupplierRow {
   address?: string;
   city?: string;
   notes?: string;
+  balance?: number;
   createdAt: string;
   _count: { purchaseOrders: number };
 }
@@ -39,6 +42,9 @@ export default function SuppliersPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setFormState] = useState(EMPTY);
 
+  const [paySupplier, setPaySupplier] = useState<SupplierRow | null>(null);
+  const [payForm, setPayForm] = useState({ amount: "", paymentMethod: "cash", reference: "", notes: "" });
+
   const { data, isLoading } = useQuery({
     queryKey: ["suppliers", search, page],
     queryFn: async () => {
@@ -47,6 +53,12 @@ export default function SuppliersPage() {
       if (!res.ok) throw new Error("failed");
       return res.json();
     },
+  });
+
+  const { data: paymentsData, refetch: refetchPayments } = useQuery({
+    queryKey: ["supplier-payments", paySupplier?.id],
+    queryFn: async () => (await fetch(`/api/suppliers/${paySupplier?.id}/payments`)).json(),
+    enabled: !!paySupplier,
   });
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
@@ -71,6 +83,16 @@ export default function SuppliersPage() {
     setDialogOpen(true);
   }
 
+  function openPayments(s: SupplierRow) {
+    setPaySupplier(s);
+    setPayForm({
+      amount: Number(s.balance ?? 0) > 0 ? String(s.balance) : "",
+      paymentMethod: "cash",
+      reference: "",
+      notes: "",
+    });
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const url = editingId ? `/api/suppliers/${editingId}` : "/api/suppliers";
@@ -91,6 +113,33 @@ export default function SuppliersPage() {
     queryClient.invalidateQueries({ queryKey: ["suppliers"] });
   }
 
+  async function handleRecordPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!paySupplier) return;
+    const res = await fetch(`/api/suppliers/${paySupplier.id}/payments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        amount: Number(payForm.amount) || 0,
+        paymentMethod: payForm.paymentMethod,
+        reference: payForm.reference,
+        notes: payForm.notes,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(t("common.error"), { description: d.error ?? "Failed" });
+      return;
+    }
+    toast.success(t("common.saved"));
+    setPayForm({ amount: "", paymentMethod: "cash", reference: "", notes: "" });
+    if (d.supplier) {
+      setPaySupplier((prev) => (prev ? { ...prev, balance: d.supplier.balance } : prev));
+    }
+    refetchPayments();
+    queryClient.invalidateQueries({ queryKey: ["suppliers"] });
+  }
+
   async function handleDelete() {
     if (!deleteId) return;
     const res = await fetch(`/api/suppliers/${deleteId}`, { method: "DELETE" });
@@ -104,6 +153,7 @@ export default function SuppliersPage() {
   }
 
   const suppliers: SupplierRow[] = data?.data ?? [];
+  const activeBalance = Number(paymentsData?.supplier?.balance ?? paySupplier?.balance ?? 0);
 
   return (
     <div>
@@ -146,8 +196,9 @@ export default function SuppliersPage() {
                 <TableHead>{t("common.phone")}</TableHead>
                 <TableHead>{t("common.city")}</TableHead>
                 <TableHead>{t("nav.purchaseOrders")}</TableHead>
+                <TableHead>{t("suppliers.balance")}</TableHead>
                 <TableHead>{t("common.date")}</TableHead>
-                {canManage && <TableHead>{t("common.actions")}</TableHead>}
+                <TableHead>{t("common.actions")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -160,19 +211,29 @@ export default function SuppliersPage() {
                   <TableCell dir="ltr" className="text-start">{s.phone ?? "—"}</TableCell>
                   <TableCell>{s.city ?? "—"}</TableCell>
                   <TableCell>{s._count?.purchaseOrders ?? 0}</TableCell>
+                  <TableCell>
+                    <Badge variant={Number(s.balance ?? 0) > 0 ? "warning" : "success"}>
+                      {formatCurrency(Number(s.balance ?? 0))}
+                    </Badge>
+                  </TableCell>
                   <TableCell className="text-xs">{formatDate(s.createdAt)}</TableCell>
-                  {canManage && (
-                    <TableCell>
-                      <div className="flex gap-1">
-                        <Button size="icon-sm" variant="ghost" onClick={() => openEdit(s)}>
-                          <Pencil className="size-4" />
-                        </Button>
-                        <Button size="icon-sm" variant="ghost" onClick={() => setDeleteId(s.id)}>
-                          <Trash2 className="size-4 text-destructive" />
-                        </Button>
-                      </div>
-                    </TableCell>
-                  )}
+                  <TableCell>
+                    <div className="flex gap-1">
+                      <Button size="icon-sm" variant="ghost" title={t("suppliers.payments")} onClick={() => openPayments(s)}>
+                        <CreditCard className="size-4 text-primary" />
+                      </Button>
+                      {canManage && (
+                        <>
+                          <Button size="icon-sm" variant="ghost" title={t("common.edit")} onClick={() => openEdit(s)}>
+                            <Pencil className="size-4" />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" title={t("common.delete")} onClick={() => setDeleteId(s.id)}>
+                            <Trash2 className="size-4 text-destructive" />
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -225,6 +286,90 @@ export default function SuppliersPage() {
             <Button type="submit">{editingId ? t("common.save") : t("common.create")}</Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      {/* Supplier Payments Ledger Dialog */}
+      <Dialog open={!!paySupplier} onOpenChange={(o) => !o && setPaySupplier(null)} className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{t("suppliers.payments")} — {paySupplier?.name}</DialogTitle>
+          <DialogDescription>
+            {t("suppliers.balance")}: <span className="font-bold text-foreground">{formatCurrency(activeBalance)}</span>
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          {canManage && (
+            <form onSubmit={handleRecordPayment} className="grid gap-2.5 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label>{t("expense.amount")} *</Label>
+                <Input
+                  type="number"
+                  min="1"
+                  step="any"
+                  value={payForm.amount}
+                  onChange={(e) => setPayForm((f) => ({ ...f, amount: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t("sales.paymentMethod")}</Label>
+                <Select
+                  value={payForm.paymentMethod}
+                  onChange={(e) => setPayForm((f) => ({ ...f, paymentMethod: e.target.value }))}
+                >
+                  {PAYMENT_METHODS.map((m) => (
+                    <option key={m} value={m}>{t(`payment.${m}`)}</option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>{t("suppliers.reference")}</Label>
+                <Input
+                  value={payForm.reference}
+                  onChange={(e) => setPayForm((f) => ({ ...f, reference: e.target.value }))}
+                  dir="ltr"
+                  placeholder="CHQ / VIR / #..."
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{t("common.notes")}</Label>
+                <Input
+                  value={payForm.notes}
+                  onChange={(e) => setPayForm((f) => ({ ...f, notes: e.target.value }))}
+                />
+              </div>
+              <div className="sm:col-span-2 flex justify-end">
+                <Button type="submit" size="sm">
+                  <CreditCard className="size-4" />
+                  {t("suppliers.recordPayment")}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          <div className="max-h-64 space-y-2 overflow-y-auto text-sm">
+            {(paymentsData?.payments ?? []).map(
+              (p: { id: string; amount: number; paymentMethod: string; reference?: string; notes?: string; paidAt: string; createdBy?: { name: string } }) => (
+                <div key={p.id} className="flex items-center justify-between rounded-lg border p-2.5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-emerald-600">{formatCurrency(p.amount)}</span>
+                      <Badge variant="secondary">{t(`payment.${p.paymentMethod}`)}</Badge>
+                      {p.reference && <span className="font-mono text-xs text-muted-foreground" dir="ltr">{p.reference}</span>}
+                    </div>
+                    {p.notes && <p className="mt-0.5 text-xs text-muted-foreground">{p.notes}</p>}
+                  </div>
+                  <div className="text-end text-xs text-muted-foreground">
+                    <p>{formatDateTime(p.paidAt)}</p>
+                    {p.createdBy?.name && <p>{p.createdBy.name}</p>}
+                  </div>
+                </div>
+              )
+            )}
+            {(!paymentsData?.payments || paymentsData.payments.length === 0) && (
+              <p className="py-6 text-center text-muted-foreground">{t("common.noResults")}</p>
+            )}
+          </div>
+        </div>
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>

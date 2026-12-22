@@ -235,6 +235,28 @@ function migrate(db: DatabaseSync) {
       action TEXT NOT NULL, entity TEXT NOT NULL, entityId TEXT,
       details TEXT, ip TEXT, createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS TradeIn (
+      id TEXT PRIMARY KEY, referenceNumber TEXT UNIQUE NOT NULL,
+      sellerName TEXT NOT NULL, sellerPhone TEXT NOT NULL, sellerIdNumber TEXT NOT NULL,
+      brand TEXT NOT NULL, model TEXT NOT NULL, storage TEXT, color TEXT,
+      imei TEXT UNIQUE NOT NULL, batteryHealth INTEGER, conditionNotes TEXT,
+      buyPrice REAL NOT NULL DEFAULT 0, resalePrice REAL NOT NULL DEFAULT 0,
+      paymentMethod TEXT NOT NULL DEFAULT 'cash', status TEXT NOT NULL DEFAULT 'IN_STOCK',
+      productId TEXT REFERENCES Product(id), createdById TEXT REFERENCES User(id),
+      notes TEXT, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairService (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, deviceType TEXT NOT NULL DEFAULT 'phone',
+      defaultPrice REAL NOT NULL DEFAULT 0, defaultWarrantyDays INTEGER NOT NULL DEFAULT 30,
+      estimatedMinutes INTEGER NOT NULL DEFAULT 60, active INTEGER NOT NULL DEFAULT 1,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS SupplierPayment (
+      id TEXT PRIMARY KEY, supplierId TEXT NOT NULL REFERENCES Supplier(id) ON DELETE CASCADE,
+      amount REAL NOT NULL DEFAULT 0, paymentMethod TEXT NOT NULL DEFAULT 'cash',
+      reference TEXT, notes TEXT, paidAt TEXT NOT NULL,
+      createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
@@ -247,10 +269,12 @@ function migrate(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_serial_prod ON SerializedItem(productId);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON AuditLog(createdAt);
     CREATE INDEX IF NOT EXISTS idx_shift_status ON CashShift(status);
+    CREATE INDEX IF NOT EXISTS idx_supplier_pay ON SupplierPayment(supplierId);
   `);
 
   // Idempotent upgrades for existing SQLite databases created with older versions
   ensureColumn(db, "User", "twoFactorRecoveryCodes", "TEXT");
+  ensureColumn(db, "User", "commissionRate", "REAL NOT NULL DEFAULT 0");
   ensureColumn(db, "Repair", "passcode", "TEXT");
   ensureColumn(db, "Repair", "accessories", "TEXT");
   ensureColumn(db, "Repair", "conditionNotes", "TEXT");
@@ -258,6 +282,8 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "Repair", "paymentStatus", "TEXT NOT NULL DEFAULT 'UNPAID'");
   ensureColumn(db, "Repair", "paymentMethod", "TEXT");
   ensureColumn(db, "Repair", "warrantyDays", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "quoteStatus", "TEXT NOT NULL DEFAULT 'NONE'");
+  ensureColumn(db, "Repair", "quoteRespondedAt", "TEXT");
   ensureColumn(db, "PurchaseOrder", "supplierId", "TEXT REFERENCES Supplier(id)");
   ensureColumn(db, "Sale", "refundReason", "TEXT");
   ensureColumn(db, "Sale", "refundedAt", "TEXT");
@@ -315,7 +341,7 @@ const MODELS: Record<string, ModelDef> = {
   repair: {
     table: "Repair",
     pk: "id",
-    dates: ["dueDate", "returnedAt", "createdAt", "updatedAt"],
+    dates: ["dueDate", "returnedAt", "quoteRespondedAt", "createdAt", "updatedAt"],
     bools: [],
     relations: {
       customer: { model: "customer", fk: "customerId", many: false },
@@ -415,7 +441,35 @@ const MODELS: Record<string, ModelDef> = {
     bools: [],
     relations: {
       purchaseOrders: { model: "purchaseOrder", fk: "supplierId", many: true },
+      payments: { model: "supplierPayment", fk: "supplierId", many: true },
     },
+  },
+  supplierPayment: {
+    table: "SupplierPayment",
+    pk: "id",
+    dates: ["paidAt", "createdAt"],
+    bools: [],
+    relations: {
+      supplier: { model: "supplier", fk: "supplierId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+    },
+  },
+  tradeIn: {
+    table: "TradeIn",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      product: { model: "product", fk: "productId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+    },
+  },
+  repairService: {
+    table: "RepairService",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: ["active"],
+    relations: {},
   },
   purchaseOrder: {
     table: "PurchaseOrder",
@@ -757,6 +811,7 @@ function insertRow(model: string, data: Record<string, unknown>): Record<string,
   if (cols.includes("date") && row.date === undefined) row.date = now;
   if (cols.includes("openedAt") && row.openedAt === undefined) row.openedAt = now;
   if (cols.includes("readAt") && row.readAt === undefined) row.readAt = now;
+  if (cols.includes("paidAt") && row.paidAt === undefined) row.paidAt = now;
 
   const keys = Object.keys(row).filter((k) => !MODELS[model].relations[k] && row[k] !== undefined);
   const stored = keys.map((k) => toStored(model, k, row[k]));
@@ -964,6 +1019,9 @@ export const prisma = {
   notification: delegate("notification"),
   notificationRead: delegate("notificationRead"),
   auditLog: delegate("auditLog"),
+  tradeIn: delegate("tradeIn"),
+  repairService: delegate("repairService"),
+  supplierPayment: delegate("supplierPayment"),
   setting: delegate("setting"),
 
   async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {

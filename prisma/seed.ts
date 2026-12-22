@@ -197,6 +197,20 @@ async function main() {
     await prisma.setting.upsert({ where: { key }, update: {}, create: { key, value } });
   }
 
+  // ---- Repair Service Catalog presets ----
+  if ((await prisma.repairService.count()) === 0) {
+    const presets = [
+      { name: "Screen Replacement (OLED)", deviceType: "phone", defaultPrice: 14500, defaultWarrantyDays: 60, estimatedMinutes: 60 },
+      { name: "Battery Replacement", deviceType: "phone", defaultPrice: 5500, defaultWarrantyDays: 90, estimatedMinutes: 30 },
+      { name: "Charging Port Repair", deviceType: "phone", defaultPrice: 3500, defaultWarrantyDays: 30, estimatedMinutes: 45 },
+      { name: "Software / Unlock / Diagnostics", deviceType: "phone", defaultPrice: 2000, defaultWarrantyDays: 15, estimatedMinutes: 30 },
+    ];
+    for (const s of presets) {
+      await prisma.repairService.create({ data: s });
+    }
+    console.log(`  repair services: ${presets.length}`);
+  }
+
   // ---- Welcome notification ----
   await prisma.notification.create({
     data: {
