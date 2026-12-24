@@ -112,5 +112,17 @@ Work Log:
 - Repair Warranty Claims: Added POST /api/repairs/[id]/warranty-claim endpoint creating a linked high-priority warranty return ticket and cross-referencing both repair histories; added live Active/Expired Warranty status badge and Warranty Claim modal on DELIVERED repairs in /repairs/[id].
 - Dashboard & WhatsApp Standardization: Added Ready-for-Pickup actionable card with one-click WhatsApp customer notifications in /dashboard + /api/dashboard/stats; rendered live Active/Expired Warranty badge in Dashboard IMEI Lookup modal; centralized WhatsApp Algerian/international phone normalization via buildWhatsAppUrl() in src/lib/utils.ts across Sales, POs, Repairs, and Dashboard.
 - Trilingual Parity & Tests: Added all Wave 7 ar/en/fr keys and expanded Vitest tests covering WhatsApp normalization and atomic stocktake variance accounting.
+---
+Task ID: v0.8-wave8
+Agent: Antigravity
+Task: Audit Log Search/Filter/CSV Export, Reports Margin/Brand/Trade-In Analytics, Multi-Copy Barcode Label Sheets & Supplier Printable Statements
+
+Work Log:
+- Audit Log Upgrade: Added search (action/entity/details/user), entity filter, date range filter, and admin-only CSV export (?format=csv) to /api/audit-logs; added search bar, entity selector, Export CSV button, and formatted JSON detail inspection dialog on /users.
+- Reports Analytics: Expanded /api/reports/summary with grossMarginPct, netMarginPct, avgTurnaroundHours, top repair brands breakdown, and Trade-In buyback performance summary; rendered margin KPI hints and Brand + Trade-In cards on /reports.
+- Bulk Barcode Label Sheets: Upgraded /inventory Print Label modal with copy count presets (×1/×4/×8/×12 or 1–24 custom) rendering printable multi-label thermal sheets.
+- Supplier Statements & Payables: Expanded GET /api/suppliers/[id]/payments with supplier PO history and shop info; added Total Payables banner, WhatsApp quick-contact buttons, and Printable Supplier Account Statement in /suppliers.
+- Trilingual Parity & Tests: Added all Wave 8 ar/en/fr keys and expanded Vitest integration tests.
+
 
 

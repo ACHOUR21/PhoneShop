@@ -535,6 +535,16 @@ const ar: Record<string, string> = {
   "dashboard.readyForPickup": "أجهزة جاهزة للاستلام",
   "dashboard.readyPickupMsg": "جهازك جاهز للاستلام:",
   "dashboard.notifyCustomer": "إبلاغ الزبون عبر واتساب",
+  "reports.netMargin": "هامش الربح الصافي",
+  "reports.topBrands": "أكثر الماركات صيانة",
+  "reports.avgTurnaround": "متوسط مدة الصيانة",
+  "reports.tradeInAnalytics": "أداء شراء الهواتف المستعملة",
+  "reports.expectedMargin": "الهامش المتوقع",
+  "inventory.copies": "عدد النسخ",
+  "inventory.labelCopiesHint": "اختر عدد ملصقات الباركود المراد طباعتها في صفحة واحدة",
+  "suppliers.totalPayables": "إجمالي مستحقات الموردين",
+  "suppliers.statement": "كشف حساب المورد",
+  "suppliers.printStatement": "طباعة الكشف",
 };
 
 export default ar;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus, ShieldOff, Users as UsersIcon } from "lucide-react";
+import { Download, KeyRound, Plus, Search, ShieldOff, Users as UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -26,11 +26,27 @@ interface UserRow {
   commissionRate?: number;
 }
 
+interface AuditLogRow {
+  id: string;
+  createdAt: string;
+  user?: { name: string; email?: string; role?: string } | null;
+  action: string;
+  entity: string;
+  entityId?: string | null;
+  details?: string | null;
+  ip?: string | null;
+}
+
+const AUDIT_ENTITIES = ["repair", "sale", "product", "cashShift", "tradeIn", "supplier", "user", "setting"];
+
 export default function UsersPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState("users");
   const [auditPage, setAuditPage] = useState(1);
+  const [auditSearch, setAuditSearch] = useState("");
+  const [auditEntity, setAuditEntity] = useState("");
+  const [selectedLog, setSelectedLog] = useState<AuditLogRow | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER", commissionRate: "0" });
@@ -44,10 +60,39 @@ export default function UsersPage() {
   });
 
   const { data: auditData } = useQuery({
-    queryKey: ["audit-logs", auditPage],
-    queryFn: async () => (await fetch(`/api/audit-logs?page=${auditPage}&limit=25`)).json(),
+    queryKey: ["audit-logs", auditPage, auditSearch, auditEntity],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(auditPage),
+        limit: "25",
+        search: auditSearch,
+        entity: auditEntity,
+      });
+      return (await fetch(`/api/audit-logs?${params}`)).json();
+    },
     enabled: tab === "audit",
   });
+
+  async function exportAuditCsv() {
+    const params = new URLSearchParams({
+      search: auditSearch,
+      entity: auditEntity,
+      format: "csv",
+    });
+    const res = await fetch(`/api/audit-logs?${params}`);
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `phoneshop-audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(t("common.success"));
+  }
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setFormState((f) => ({ ...f, [k]: e.target.value }));
@@ -197,6 +242,37 @@ export default function UsersPage() {
         </TabsContent>
 
         <TabsContent value="audit">
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+            <div className="relative flex-1">
+              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder={t("common.search")}
+                value={auditSearch}
+                onChange={(e) => {
+                  setAuditSearch(e.target.value);
+                  setAuditPage(1);
+                }}
+                className="ps-9"
+              />
+            </div>
+            <Select
+              value={auditEntity}
+              onChange={(e) => {
+                setAuditEntity(e.target.value);
+                setAuditPage(1);
+              }}
+              className="sm:w-44"
+            >
+              <option value="">{t("common.all")}</option>
+              {AUDIT_ENTITIES.map((ent) => (
+                <option key={ent} value={ent}>{ent}</option>
+              ))}
+            </Select>
+            <Button variant="outline" size="sm" onClick={exportAuditCsv}>
+              <Download className="size-4" />
+              {t("reports.download")}
+            </Button>
+          </div>
           <Table>
             <TableHeader>
               <TableRow>
@@ -208,19 +284,21 @@ export default function UsersPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {(auditData?.data ?? []).map(
-                (log: { id: string; createdAt: string; user?: { name: string } | null; action: string; entity: string; details?: string | null }) => (
-                  <TableRow key={log.id}>
-                    <TableCell className="text-xs">{formatDateTime(log.createdAt)}</TableCell>
-                    <TableCell className="text-xs font-medium">{log.user?.name ?? "System"}</TableCell>
-                    <TableCell className="font-mono text-xs">{log.action}</TableCell>
-                    <TableCell className="text-xs">{log.entity}</TableCell>
-                    <TableCell className="max-w-xs truncate font-mono text-[11px] text-muted-foreground" dir="ltr">
-                      {log.details ?? "—"}
-                    </TableCell>
-                  </TableRow>
-                )
-              )}
+              {(auditData?.data ?? []).map((log: AuditLogRow) => (
+                <TableRow
+                  key={log.id}
+                  className="cursor-pointer hover:bg-accent/50"
+                  onClick={() => setSelectedLog(log)}
+                >
+                  <TableCell className="text-xs">{formatDateTime(log.createdAt)}</TableCell>
+                  <TableCell className="text-xs font-medium">{log.user?.name ?? "System"}</TableCell>
+                  <TableCell className="font-mono text-xs">{log.action}</TableCell>
+                  <TableCell className="text-xs"><Badge variant="secondary">{log.entity}</Badge></TableCell>
+                  <TableCell className="max-w-xs truncate font-mono text-[11px] text-muted-foreground" dir="ltr">
+                    {log.details ?? "—"}
+                  </TableCell>
+                </TableRow>
+              ))}
               {(!auditData?.data || auditData.data.length === 0) && (
                 <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
               )}
@@ -288,6 +366,45 @@ export default function UsersPage() {
             <Button type="submit">{t("common.save")}</Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      <Dialog open={!!selectedLog} onOpenChange={(o) => !o && setSelectedLog(null)}>
+        <DialogHeader>
+          <DialogTitle className="font-mono text-sm" dir="ltr">{selectedLog?.action}</DialogTitle>
+          <DialogDescription>
+            {selectedLog ? `${selectedLog.user?.name ?? "System"} · ${formatDateTime(selectedLog.createdAt)}` : ""}
+          </DialogDescription>
+        </DialogHeader>
+        {selectedLog && (
+          <div className="space-y-2 text-xs">
+            <div className="grid grid-cols-2 gap-2 rounded-lg border p-2.5">
+              <div><span className="text-muted-foreground">{t("audit.entity")}: </span><strong>{selectedLog.entity}</strong></div>
+              {selectedLog.entityId && (
+                <div><span className="text-muted-foreground">ID: </span><span className="font-mono" dir="ltr">{selectedLog.entityId}</span></div>
+              )}
+              {selectedLog.ip && (
+                <div><span className="text-muted-foreground">IP: </span><span className="font-mono" dir="ltr">{selectedLog.ip}</span></div>
+              )}
+              {selectedLog.user?.email && (
+                <div><span className="text-muted-foreground">{t("common.email")}: </span><span dir="ltr">{selectedLog.user.email}</span></div>
+              )}
+            </div>
+            {selectedLog.details && (
+              <pre className="max-h-64 overflow-auto rounded-lg bg-muted p-3 font-mono text-[11px]" dir="ltr">
+                {(() => {
+                  try {
+                    return JSON.stringify(JSON.parse(selectedLog.details), null, 2);
+                  } catch {
+                    return selectedLog.details;
+                  }
+                })()}
+              </pre>
+            )}
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setSelectedLog(null)}>{t("common.close")}</Button>
+            </DialogFooter>
+          </div>
+        )}
       </Dialog>
     </div>
   );

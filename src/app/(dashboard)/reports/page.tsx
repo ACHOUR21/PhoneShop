@@ -118,7 +118,7 @@ export default function ReportsPage() {
               title={t("reports.cogs")}
               value={formatCurrency(summary.cogs)}
               icon={<BarChart3 className="size-4" />}
-              hint={`${t("reports.grossProfit")}: ${formatCurrency(summary.grossProfit)}`}
+              hint={`${t("reports.grossProfit")}: ${formatCurrency(summary.grossProfit)} (${summary.grossMarginPct ?? 0}%)`}
             />
             <StatCard
               title={t("dashboard.expenses")}
@@ -129,6 +129,7 @@ export default function ReportsPage() {
               title={t("dashboard.profit")}
               value={formatCurrency(summary.netProfit)}
               icon={<Wallet className="size-4" />}
+              hint={`${t("reports.netMargin")}: ${summary.netMarginPct ?? 0}%`}
               trend={summary.netProfit >= 0 ? "up" : "down"}
             />
           </div>
@@ -265,6 +266,70 @@ export default function ReportsPage() {
                     )}
                   </TableBody>
                 </Table>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Brand Breakdown + Trade-In Analytics */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between gap-2">
+                <CardTitle>{t("reports.topBrands")}</CardTitle>
+                {summary.avgTurnaroundHours != null && (
+                  <span className="text-xs text-muted-foreground">
+                    {t("reports.avgTurnaround")}: <strong>{summary.avgTurnaroundHours}h</strong>
+                  </span>
+                )}
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t("repairs.brand")}</TableHead>
+                      <TableHead>{t("nav.repairs")}</TableHead>
+                      <TableHead>{t("reports.totalRevenue")}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(data.brandBreakdown ?? []).map((b: { brand: string; count: number; revenue: number }) => (
+                      <TableRow key={b.brand}>
+                        <TableCell className="text-xs font-medium">{b.brand}</TableCell>
+                        <TableCell className="text-xs">{b.count}</TableCell>
+                        <TableCell className="text-xs font-semibold">{formatCurrency(b.revenue)}</TableCell>
+                      </TableRow>
+                    ))}
+                    {(!data.brandBreakdown || data.brandBreakdown.length === 0) && (
+                      <TableRow><TableCell colSpan={3} className="text-center text-muted-foreground">{t("common.noResults")}</TableCell></TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>{t("reports.tradeInAnalytics")}</CardTitle>
+              </CardHeader>
+              <CardContent className="grid grid-cols-2 gap-3 text-sm">
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">{t("nav.tradeIns")}</p>
+                  <p className="mt-1 text-lg font-bold">{data.tradeInSummary?.count ?? 0}</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    IN_STOCK: {data.tradeInSummary?.inStock ?? 0} · SOLD: {data.tradeInSummary?.sold ?? 0}
+                  </p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">{t("tradeIn.buyPrice")}</p>
+                  <p className="mt-1 text-lg font-bold">{formatCurrency(data.tradeInSummary?.buyTotal ?? 0)}</p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">{t("tradeIn.resalePrice")}</p>
+                  <p className="mt-1 text-lg font-bold text-primary">{formatCurrency(data.tradeInSummary?.resaleTotal ?? 0)}</p>
+                </div>
+                <div className="rounded-lg border p-3">
+                  <p className="text-xs text-muted-foreground">{t("reports.expectedMargin")}</p>
+                  <p className="mt-1 text-lg font-bold text-emerald-600">{formatCurrency(data.tradeInSummary?.expectedProfit ?? 0)}</p>
+                </div>
               </CardContent>
             </Card>
           </div>

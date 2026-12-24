@@ -4,6 +4,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { logAudit } from "@/lib/audit";
 import { PAYMENT_METHODS } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
+import { getShopSettings } from "@/lib/settings";
 
 const paymentSchema = z.object({
   amount: z.coerce.number().min(0.01, "Amount must be greater than 0"),
@@ -20,14 +21,22 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   const supplier = await prisma.supplier.findUnique({ where: { id } });
   if (!supplier) return fail("Supplier not found", 404);
 
-  const payments = await prisma.supplierPayment.findMany({
-    where: { supplierId: id },
-    include: { createdBy: { select: { name: true } } },
-    orderBy: { paidAt: "desc" },
-    take: 50,
-  });
+  const [payments, purchaseOrders, shop] = await Promise.all([
+    prisma.supplierPayment.findMany({
+      where: { supplierId: id },
+      include: { createdBy: { select: { name: true } } },
+      orderBy: { paidAt: "desc" },
+      take: 50,
+    }),
+    prisma.purchaseOrder.findMany({
+      where: { supplierId: id },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+    getShopSettings(),
+  ]);
 
-  return ok({ supplier, payments });
+  return ok({ supplier, payments, purchaseOrders, shop });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {

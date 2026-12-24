@@ -71,6 +71,7 @@ export default function InventoryPage() {
   const [importCsv, setImportCsv] = useState("");
   const [importing, setImporting] = useState(false);
   const [labelProduct, setLabelProduct] = useState<ProductRow | null>(null);
+  const [labelCopies, setLabelCopies] = useState(1);
 
   // Stocktake / physical inventory audit modal
   const [stocktakeOpen, setStocktakeOpen] = useState(false);
@@ -667,25 +668,84 @@ export default function InventoryPage() {
         </form>
       </Dialog>
 
-      <Dialog open={!!labelProduct} onOpenChange={(o) => !o && setLabelProduct(null)}>
+      <Dialog
+        open={!!labelProduct}
+        onOpenChange={(o) => {
+          if (!o) {
+            setLabelProduct(null);
+            setLabelCopies(1);
+          }
+        }}
+        className={labelCopies > 1 ? "max-w-3xl" : undefined}
+      >
         <DialogHeader className="no-print">
           <DialogTitle>{t("inventory.printLabel")}</DialogTitle>
+          <DialogDescription>{t("inventory.labelCopiesHint")}</DialogDescription>
         </DialogHeader>
         {labelProduct && (
-          <div className="mx-auto w-full max-w-[280px] rounded-lg border-2 border-dashed bg-white p-3 text-center text-black">
-            <p className="truncate text-xs font-bold">{labelProduct.name}</p>
-            {labelProduct.brand && <p className="text-[10px] text-neutral-600">{labelProduct.brand}</p>}
-            <div className="my-2">
-              <BarcodeSvg value={labelProduct.sku} height={44} />
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 no-print">
+              <Label className="text-xs">{t("inventory.copies")}:</Label>
+              {[1, 4, 8, 12].map((n) => (
+                <Button
+                  key={n}
+                  type="button"
+                  size="sm"
+                  variant={labelCopies === n ? "default" : "outline"}
+                  onClick={() => setLabelCopies(n)}
+                >
+                  ×{n}
+                </Button>
+              ))}
+              <Input
+                type="number"
+                min="1"
+                max="24"
+                value={labelCopies}
+                onChange={(e) => setLabelCopies(Math.min(24, Math.max(1, Number(e.target.value) || 1)))}
+                className="h-8 w-16 text-center text-xs"
+                dir="ltr"
+              />
             </div>
-            <p className="text-base font-black">{formatCurrency(labelProduct.sellPrice)}</p>
+            <div
+              className={
+                labelCopies === 1
+                  ? "mx-auto w-full max-w-[280px]"
+                  : "grid grid-cols-2 gap-2 sm:grid-cols-3"
+              }
+            >
+              {Array.from({ length: labelCopies }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border-2 border-dashed bg-white p-2.5 text-center text-black break-inside-avoid"
+                >
+                  <p className="truncate text-xs font-bold">{labelProduct.name}</p>
+                  {labelProduct.brand && <p className="text-[10px] text-neutral-600">{labelProduct.brand}</p>}
+                  <div className="my-1.5">
+                    <BarcodeSvg value={labelProduct.sku} height={labelCopies > 1 ? 34 : 44} />
+                  </div>
+                  <p className={labelCopies > 1 ? "text-sm font-black" : "text-base font-black"}>
+                    {formatCurrency(labelProduct.sellPrice)}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
         <DialogFooter className="no-print">
-          <Button type="button" variant="outline" onClick={() => setLabelProduct(null)}>{t("common.close")}</Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setLabelProduct(null);
+              setLabelCopies(1);
+            }}
+          >
+            {t("common.close")}
+          </Button>
           <Button type="button" onClick={() => window.print()}>
             <Printer className="size-4" />
-            {t("common.print")}
+            {t("common.print")} ({labelCopies})
           </Button>
         </DialogFooter>
       </Dialog>

@@ -323,4 +323,39 @@ describe("SQLite data layer integration", () => {
     expect((await prisma.product.findUnique({ where: { id: p2.id } }))?.quantity).toBe(7);
     expect(await prisma.stockMovement.findMany({ where: { reference: "ST-TEST-1" } })).toHaveLength(2);
   });
+
+  it("filters AuditLog entries by entity and nested user name search", async () => {
+    const auditor = await prisma.user.create({
+      data: { name: "Nadia Auditor", email: "nadia-audit@shop.dz", password: "hash", role: "ADMIN" },
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: auditor.id,
+        action: "inventory.stocktake",
+        entity: "product",
+        details: JSON.stringify({ reference: "ST-999", adjustedCount: 3 }),
+      },
+    });
+    await prisma.auditLog.create({
+      data: {
+        userId: auditor.id,
+        action: "supplier.payment",
+        entity: "supplier",
+        details: JSON.stringify({ amount: 50000 }),
+      },
+    });
+
+    const stocktakeMatches = await prisma.auditLog.findMany({
+      where: {
+        entity: "product",
+        OR: [
+          { action: { contains: "stocktake" } },
+          { details: { contains: "ST-999" } },
+          { user: { name: { contains: "Nadia" } } },
+        ],
+      },
+    });
+    expect(stocktakeMatches).toHaveLength(1);
+    expect(stocktakeMatches[0].action).toBe("inventory.stocktake");
+  });
 });

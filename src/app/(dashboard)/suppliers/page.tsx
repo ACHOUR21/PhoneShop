@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CreditCard, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Building2, CreditCard, MessageCircle, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { PAYMENT_METHODS } from "@/lib/constants";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
+import { buildWhatsAppUrl, formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface SupplierRow {
   id: string;
@@ -153,7 +153,11 @@ export default function SuppliersPage() {
   }
 
   const suppliers: SupplierRow[] = data?.data ?? [];
+  const totalPayables = suppliers.reduce((sum, s) => sum + Number(s.balance ?? 0), 0);
   const activeBalance = Number(paymentsData?.supplier?.balance ?? paySupplier?.balance ?? 0);
+  const ledgerShop = paymentsData?.shop;
+  const ledgerPOs: { id: string; poNumber: string; status: string; subtotal: number; createdAt: string }[] =
+    paymentsData?.purchaseOrders ?? [];
 
   return (
     <div>
@@ -169,6 +173,13 @@ export default function SuppliersPage() {
           ) : undefined
         }
       />
+
+      {totalPayables > 0 && (
+        <div className="mb-4 flex items-center justify-between rounded-xl border bg-amber-500/5 px-4 py-3">
+          <span className="text-sm font-medium">{t("suppliers.totalPayables")}</span>
+          <span className="text-lg font-bold text-amber-600">{formatCurrency(totalPayables)}</span>
+        </div>
+      )}
 
       <div className="relative mb-4">
         <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -202,40 +213,53 @@ export default function SuppliersPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {suppliers.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell>
-                    <p className="font-medium">{s.name}</p>
-                    {s.email && <p className="text-xs text-muted-foreground">{s.email}</p>}
-                  </TableCell>
-                  <TableCell dir="ltr" className="text-start">{s.phone ?? "—"}</TableCell>
-                  <TableCell>{s.city ?? "—"}</TableCell>
-                  <TableCell>{s._count?.purchaseOrders ?? 0}</TableCell>
-                  <TableCell>
-                    <Badge variant={Number(s.balance ?? 0) > 0 ? "warning" : "success"}>
-                      {formatCurrency(Number(s.balance ?? 0))}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs">{formatDate(s.createdAt)}</TableCell>
-                  <TableCell>
-                    <div className="flex gap-1">
-                      <Button size="icon-sm" variant="ghost" title={t("suppliers.payments")} onClick={() => openPayments(s)}>
-                        <CreditCard className="size-4 text-primary" />
-                      </Button>
-                      {canManage && (
-                        <>
-                          <Button size="icon-sm" variant="ghost" title={t("common.edit")} onClick={() => openEdit(s)}>
-                            <Pencil className="size-4" />
-                          </Button>
-                          <Button size="icon-sm" variant="ghost" title={t("common.delete")} onClick={() => setDeleteId(s.id)}>
-                            <Trash2 className="size-4 text-destructive" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {suppliers.map((s) => {
+                const waUrl = buildWhatsAppUrl(
+                  s.phone,
+                  `${s.name} — ${t("suppliers.balance")}: ${formatCurrency(Number(s.balance ?? 0))}`
+                );
+                return (
+                  <TableRow key={s.id}>
+                    <TableCell>
+                      <p className="font-medium">{s.name}</p>
+                      {s.email && <p className="text-xs text-muted-foreground">{s.email}</p>}
+                    </TableCell>
+                    <TableCell dir="ltr" className="text-start">{s.phone ?? "—"}</TableCell>
+                    <TableCell>{s.city ?? "—"}</TableCell>
+                    <TableCell>{s._count?.purchaseOrders ?? 0}</TableCell>
+                    <TableCell>
+                      <Badge variant={Number(s.balance ?? 0) > 0 ? "warning" : "success"}>
+                        {formatCurrency(Number(s.balance ?? 0))}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs">{formatDate(s.createdAt)}</TableCell>
+                    <TableCell>
+                      <div className="flex gap-1">
+                        {waUrl && (
+                          <a href={waUrl} target="_blank" rel="noreferrer" title="WhatsApp">
+                            <Button size="icon-sm" variant="ghost" type="button">
+                              <MessageCircle className="size-4 text-emerald-600" />
+                            </Button>
+                          </a>
+                        )}
+                        <Button size="icon-sm" variant="ghost" title={t("suppliers.payments")} onClick={() => openPayments(s)}>
+                          <CreditCard className="size-4 text-primary" />
+                        </Button>
+                        {canManage && (
+                          <>
+                            <Button size="icon-sm" variant="ghost" title={t("common.edit")} onClick={() => openEdit(s)}>
+                              <Pencil className="size-4" />
+                            </Button>
+                            <Button size="icon-sm" variant="ghost" title={t("common.delete")} onClick={() => setDeleteId(s.id)}>
+                              <Trash2 className="size-4 text-destructive" />
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
           <Pagination
@@ -288,17 +312,32 @@ export default function SuppliersPage() {
         </form>
       </Dialog>
 
-      {/* Supplier Payments Ledger Dialog */}
-      <Dialog open={!!paySupplier} onOpenChange={(o) => !o && setPaySupplier(null)} className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{t("suppliers.payments")} — {paySupplier?.name}</DialogTitle>
+      {/* Supplier Payments & Account Statement Dialog */}
+      <Dialog open={!!paySupplier} onOpenChange={(o) => !o && setPaySupplier(null)} className="max-w-2xl">
+        <DialogHeader className="no-print">
+          <DialogTitle>{t("suppliers.statement")} — {paySupplier?.name}</DialogTitle>
           <DialogDescription>
             {t("suppliers.balance")}: <span className="font-bold text-foreground">{formatCurrency(activeBalance)}</span>
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
+          {/* Print-only shop & supplier statement header */}
+          <div className="hidden print:flex items-start justify-between border-b pb-3 text-xs">
+            <div>
+              <p className="text-base font-bold">{ledgerShop?.shop_name || "PhoneShop Pro"}</p>
+              {ledgerShop?.shop_address && <p>{ledgerShop.shop_address}</p>}
+              {ledgerShop?.shop_phone && <p dir="ltr">{ledgerShop.shop_phone}</p>}
+            </div>
+            <div className="text-end">
+              <p className="text-sm font-bold">{t("suppliers.statement")}</p>
+              <p className="font-semibold">{paySupplier?.name}</p>
+              {paySupplier?.phone && <p dir="ltr">{paySupplier.phone}</p>}
+              <p>{t("suppliers.balance")}: <strong>{formatCurrency(activeBalance)}</strong></p>
+            </div>
+          </div>
+
           {canManage && (
-            <form onSubmit={handleRecordPayment} className="grid gap-2.5 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
+            <form onSubmit={handleRecordPayment} className="grid gap-2.5 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2 no-print">
               <div className="space-y-1">
                 <Label>{t("expense.amount")} *</Label>
                 <Input
@@ -346,29 +385,60 @@ export default function SuppliersPage() {
             </form>
           )}
 
-          <div className="max-h-64 space-y-2 overflow-y-auto text-sm">
-            {(paymentsData?.payments ?? []).map(
-              (p: { id: string; amount: number; paymentMethod: string; reference?: string; notes?: string; paidAt: string; createdBy?: { name: string } }) => (
-                <div key={p.id} className="flex items-center justify-between rounded-lg border p-2.5">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-emerald-600">{formatCurrency(p.amount)}</span>
-                      <Badge variant="secondary">{t(`payment.${p.paymentMethod}`)}</Badge>
-                      {p.reference && <span className="font-mono text-xs text-muted-foreground" dir="ltr">{p.reference}</span>}
+          {ledgerPOs.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-muted-foreground">{t("nav.purchaseOrders")} ({ledgerPOs.length})</p>
+              <div className="max-h-40 space-y-1.5 overflow-y-auto print:max-h-none text-xs">
+                {ledgerPOs.map((po) => (
+                  <div key={po.id} className="flex items-center justify-between rounded-lg border px-2.5 py-1.5">
+                    <div>
+                      <span className="font-mono font-semibold" dir="ltr">{po.poNumber}</span>
+                      <span className="ms-2 text-muted-foreground">{formatDate(po.createdAt)}</span>
                     </div>
-                    {p.notes && <p className="mt-0.5 text-xs text-muted-foreground">{p.notes}</p>}
+                    <div className="flex items-center gap-2">
+                      <Badge variant="secondary">{t(`poStatus.${po.status}`)}</Badge>
+                      <span className="font-bold">{formatCurrency(po.subtotal)}</span>
+                    </div>
                   </div>
-                  <div className="text-end text-xs text-muted-foreground">
-                    <p>{formatDateTime(p.paidAt)}</p>
-                    {p.createdBy?.name && <p>{p.createdBy.name}</p>}
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-muted-foreground">{t("suppliers.payments")}</p>
+            <div className="max-h-56 space-y-2 overflow-y-auto print:max-h-none text-sm">
+              {(paymentsData?.payments ?? []).map(
+                (p: { id: string; amount: number; paymentMethod: string; reference?: string; notes?: string; paidAt: string; createdBy?: { name: string } }) => (
+                  <div key={p.id} className="flex items-center justify-between rounded-lg border p-2.5">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-emerald-600">{formatCurrency(p.amount)}</span>
+                        <Badge variant="secondary">{t(`payment.${p.paymentMethod}`)}</Badge>
+                        {p.reference && <span className="font-mono text-xs text-muted-foreground" dir="ltr">{p.reference}</span>}
+                      </div>
+                      {p.notes && <p className="mt-0.5 text-xs text-muted-foreground">{p.notes}</p>}
+                    </div>
+                    <div className="text-end text-xs text-muted-foreground">
+                      <p>{formatDateTime(p.paidAt)}</p>
+                      {p.createdBy?.name && <p>{p.createdBy.name}</p>}
+                    </div>
                   </div>
-                </div>
-              )
-            )}
-            {(!paymentsData?.payments || paymentsData.payments.length === 0) && (
-              <p className="py-6 text-center text-muted-foreground">{t("common.noResults")}</p>
-            )}
+                )
+              )}
+              {(!paymentsData?.payments || paymentsData.payments.length === 0) && (
+                <p className="py-4 text-center text-xs text-muted-foreground">{t("common.noResults")}</p>
+              )}
+            </div>
           </div>
+
+          <DialogFooter className="no-print">
+            <Button variant="outline" onClick={() => setPaySupplier(null)}>{t("common.close")}</Button>
+            <Button onClick={() => window.print()}>
+              <Printer className="size-4" />
+              {t("suppliers.printStatement")}
+            </Button>
+          </DialogFooter>
         </div>
       </Dialog>
 

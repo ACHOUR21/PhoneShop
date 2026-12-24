@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const toDate = toParam ? new Date(toParam) : new Date(now);
   toDate.setHours(23, 59, 59, 999);
 
-  const [sales, repairs, expenses, shifts] = await Promise.all([
+  const [sales, repairs, expenses, shifts, tradeIns] = await Promise.all([
     prisma.sale.findMany({
       where: { createdAt: { gte: fromDate, lte: toDate }, status: { in: ["COMPLETED", "PENDING"] } },
       include: { items: { include: { product: { select: { costPrice: true, name: true, sku: true } } } } },
@@ -33,6 +33,9 @@ export async function GET(req: NextRequest) {
       include: { user: { select: { name: true } } },
       orderBy: { openedAt: "desc" },
       take: 20,
+    }),
+    prisma.tradeIn.findMany({
+      where: { createdAt: { gte: fromDate, lte: toDate } },
     }),
   ]);
 
@@ -70,6 +73,9 @@ export async function GET(req: NextRequest) {
 
   let repairRevenue = 0;
   let partsCogs = 0;
+  let turnaroundSumHrs = 0;
+  let turnaroundCount = 0;
+  const brandMap = new Map<string, { brand: string; count: number; revenue: number }>();
   const techMap = new Map<
     string,
     { name: string; total: number; completed: number; revenue: number; laborProfit: number; commissionRate: number; commissionEarned: number }
@@ -79,6 +85,21 @@ export async function GET(req: NextRequest) {
     const rev = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
     repairRevenue += rev;
     touchDay(r.createdAt).repairs += rev;
+
+    const brandKey = (r.brand || "").trim() || "Other";
+    const bCur = brandMap.get(brandKey) ?? { brand: brandKey, count: 0, revenue: 0 };
+    bCur.count += 1;
+    bCur.revenue += rev;
+    brandMap.set(brandKey, bCur);
+
+    if (r.returnedAt) {
+      const hrs = (new Date(r.returnedAt).getTime() - new Date(r.createdAt).getTime()) / 3_600_000;
+      if (hrs >= 0 && hrs < 24 * 365) {
+        turnaroundSumHrs += hrs;
+        turnaroundCount += 1;
+      }
+    }
+
     let repairPartsCost = 0;
     for (const p of (r.parts ?? []) as { quantity: number; unitCost: number }[]) {
       const c = (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
@@ -114,10 +135,23 @@ export async function GET(req: NextRequest) {
     touchDay(e.date).expenses += amt;
   }
 
+  const tradeInSummary = {
+    count: tradeIns.length,
+    inStock: tradeIns.filter((t) => t.status === "IN_STOCK").length,
+    sold: tradeIns.filter((t) => t.status === "SOLD").length,
+    buyTotal: tradeIns.reduce((s, t) => s + (Number(t.buyPrice) || 0), 0),
+    resaleTotal: tradeIns.reduce((s, t) => s + (Number(t.resalePrice) || 0), 0),
+    expectedProfit: tradeIns.reduce((s, t) => s + ((Number(t.resalePrice) || 0) - (Number(t.buyPrice) || 0)), 0),
+  };
+
   const totalRevenue = salesRevenue + repairRevenue;
   const cogs = posCogs + partsCogs;
   const grossProfit = totalRevenue - cogs;
   const netProfit = grossProfit - totalExpenses;
+  const grossMarginPct = totalRevenue > 0 ? Math.round((grossProfit / totalRevenue) * 1000) / 10 : 0;
+  const netMarginPct = totalRevenue > 0 ? Math.round((netProfit / totalRevenue) * 1000) / 10 : 0;
+  const avgTurnaroundHours =
+    turnaroundCount > 0 ? Math.round((turnaroundSumHrs / turnaroundCount) * 10) / 10 : null;
 
   const dailySeries = Array.from(dailyMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))
@@ -128,6 +162,9 @@ export async function GET(req: NextRequest) {
     .slice(0, 10);
 
   const technicianPerformance = Array.from(techMap.values()).sort((a, b) => b.revenue - a.revenue);
+  const brandBreakdown = Array.from(brandMap.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
 
   return ok({
     range: { from: fromDate.toISOString(), to: toDate.toISOString() },
@@ -137,11 +174,16 @@ export async function GET(req: NextRequest) {
       totalRevenue,
       cogs,
       grossProfit,
+      grossMarginPct,
       totalExpenses,
       netProfit,
+      netMarginPct,
+      avgTurnaroundHours,
       salesCount: sales.length,
       repairsCount: repairs.length,
     },
+    tradeInSummary,
+    brandBreakdown,
     dailySeries,
     paymentBreakdown: Object.entries(paymentBreakdown).map(([method, amount]) => ({ method, amount })),
     expensesByCategory: Object.entries(expensesByCategory).map(([category, amount]) => ({ category, amount })),

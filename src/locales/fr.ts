@@ -535,6 +535,16 @@ const fr: Record<string, string> = {
   "dashboard.readyForPickup": "Prêts à être récupérés",
   "dashboard.readyPickupMsg": "Votre appareil est prêt à être récupéré :",
   "dashboard.notifyCustomer": "Prévenir le client sur WhatsApp",
+  "reports.netMargin": "Marge nette",
+  "reports.topBrands": "Top marques réparées",
+  "reports.avgTurnaround": "Délai moyen",
+  "reports.tradeInAnalytics": "Analyse des rachats (Trade-In)",
+  "reports.expectedMargin": "Marge prévue",
+  "inventory.copies": "Exemplaires",
+  "inventory.labelCopiesHint": "Choisissez le nombre d'étiquettes code-barres à imprimer sur une planche",
+  "suppliers.totalPayables": "Total dettes fournisseurs",
+  "suppliers.statement": "Relevé fournisseur",
+  "suppliers.printStatement": "Imprimer le relevé",
 };
 
 export default fr;

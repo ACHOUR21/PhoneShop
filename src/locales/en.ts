@@ -535,6 +535,16 @@ const en: Record<string, string> = {
   "dashboard.readyForPickup": "Ready for Pickup",
   "dashboard.readyPickupMsg": "Your device is ready for pickup:",
   "dashboard.notifyCustomer": "Notify customer on WhatsApp",
+  "reports.netMargin": "Net Margin",
+  "reports.topBrands": "Top Repair Brands",
+  "reports.avgTurnaround": "Avg Turnaround",
+  "reports.tradeInAnalytics": "Trade-In Buyback Analytics",
+  "reports.expectedMargin": "Expected Margin",
+  "inventory.copies": "Copies",
+  "inventory.labelCopiesHint": "Choose how many barcode stickers to print on one sheet",
+  "suppliers.totalPayables": "Total Supplier Payables",
+  "suppliers.statement": "Supplier Statement",
+  "suppliers.printStatement": "Print Statement",
 };
 
 export default en;
