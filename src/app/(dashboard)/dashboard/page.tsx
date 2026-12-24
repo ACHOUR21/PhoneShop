@@ -411,6 +411,81 @@ export default function DashboardPage() {
         </Card>
       )}
 
+      {((data.waitingPartsRepairs?.length ?? 0) > 0 || (data.expiringWarranties?.length ?? 0) > 0) && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {(data.waitingPartsRepairs?.length ?? 0) > 0 && (
+            <Card className="border-orange-500/40">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-orange-600">
+                  <Package className="size-4" />
+                  {t("status.WAITING_PARTS")} ({data.waitingPartsRepairs.length})
+                </CardTitle>
+                <Link href="/repairs" className="text-xs text-primary hover:underline">
+                  {t("dashboard.viewAll")}
+                </Link>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {data.waitingPartsRepairs.map(
+                  (r: { id: string; ticketNumber: string; brand: string; model: string; customer?: { name: string } }) => (
+                    <Link
+                      key={r.id}
+                      href={`/repairs/${r.id}?tab=parts`}
+                      className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent/50"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-xs font-semibold text-primary" dir="ltr">{r.ticketNumber}</span>
+                        <span className="ms-2 text-xs">{r.brand} {r.model} — {r.customer?.name}</span>
+                      </div>
+                      <Badge variant="warning">{t("status.WAITING_PARTS")}</Badge>
+                    </Link>
+                  )
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {(data.expiringWarranties?.length ?? 0) > 0 && (
+            <Card className="border-sky-500/40">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="flex items-center gap-2 text-base text-sky-600">
+                  <Clock className="size-4" />
+                  {t("dashboard.expiringWarranties")} ({data.expiringWarranties.length})
+                </CardTitle>
+                <Link href="/repairs" className="text-xs text-primary hover:underline">
+                  {t("dashboard.viewAll")}
+                </Link>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {data.expiringWarranties.map(
+                  (w: {
+                    id: string;
+                    repairId: string;
+                    endsAt: string;
+                    repair?: { ticketNumber?: string; brand?: string; model?: string; customer?: { name: string } | null } | null;
+                  }) => (
+                    <Link
+                      key={w.id}
+                      href={`/repairs/${w.repairId}?tab=warranty`}
+                      className="flex items-center justify-between rounded-lg border p-2 hover:bg-accent/50"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono text-xs font-semibold text-primary" dir="ltr">
+                          {w.repair?.ticketNumber ?? w.repairId}
+                        </span>
+                        <span className="ms-2 text-xs">
+                          {w.repair?.brand} {w.repair?.model} — {w.repair?.customer?.name}
+                        </span>
+                      </div>
+                      <Badge variant="info">{formatDate(w.endsAt)}</Badge>
+                    </Link>
+                  )
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
+
       {(data.pendingQuotes?.length ?? 0) > 0 && (
         <Card className="mt-4 border-primary/40">
           <CardHeader className="flex flex-row items-center justify-between pb-2">

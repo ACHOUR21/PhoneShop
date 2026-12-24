@@ -716,6 +716,7 @@ const ar: Record<string, string> = {
   "wizard.title": "معالج استقبال هاتف للإصلاح",
   "wizard.unlockConsent": "موافقة محدودة على فتح الجهاز للاختبار فقط",
   "wizard.unlockConsentHint": "لا نطلب كلمات مرور افتراضيًا؛ سجل فقط إجراء الموافقة الآمن عند الضرورة",
+  "dashboard.expiringWarranties": "ضمانات تقترب من الانتهاء (7 أيام)",
 };
 
 export default ar;

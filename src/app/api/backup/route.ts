@@ -22,6 +22,12 @@ export async function GET() {
     repairParts,
     repairPhotos,
     repairHistory,
+    repairDiagnoses,
+    repairQuotes,
+    repairTasks,
+    repairQualityChecks,
+    repairPayments,
+    repairWarranties,
     sales,
     saleItems,
     purchaseOrders,
@@ -32,7 +38,7 @@ export async function GET() {
   ] = await Promise.all([
     prisma.setting.findMany(),
     prisma.user.findMany({
-      select: { id: true, name: true, email: true, role: true, phone: true, active: true, language: true, commissionRate: true, createdAt: true },
+      select: { id: true, name: true, email: true, role: true, branch: true, phone: true, active: true, language: true, commissionRate: true, createdAt: true },
     }),
     prisma.customer.findMany(),
     prisma.supplier.findMany(),
@@ -46,6 +52,12 @@ export async function GET() {
     prisma.repairPart.findMany(),
     prisma.repairPhoto.findMany(),
     prisma.repairStatusHistory.findMany(),
+    prisma.repairDiagnosis.findMany(),
+    prisma.repairQuote.findMany(),
+    prisma.repairTask.findMany(),
+    prisma.repairQualityCheck.findMany(),
+    prisma.repairPayment.findMany(),
+    prisma.repairWarranty.findMany(),
     prisma.sale.findMany(),
     prisma.saleItem.findMany(),
     prisma.purchaseOrder.findMany(),
@@ -65,6 +77,7 @@ export async function GET() {
     exportedAt: new Date().toISOString(),
     app: "PhoneShop Pro",
     version: "0.4.0",
+    schemaVersion: 5,
     data: {
       settings,
       users,
@@ -80,6 +93,12 @@ export async function GET() {
       repairParts,
       repairPhotos,
       repairHistory,
+      repairDiagnoses,
+      repairQuotes,
+      repairTasks,
+      repairQualityChecks,
+      repairPayments,
+      repairWarranties,
       sales,
       saleItems,
       purchaseOrders,
@@ -135,12 +154,13 @@ export async function POST(req: NextRequest) {
       }
 
       if (Array.isArray(data.customers)) {
-        for (const c of data.customers as { name?: string; phone?: string; email?: string | null; address?: string | null; city?: string | null; notes?: string | null }[]) {
+        for (const c of data.customers as { name?: string; phone?: string; secondaryPhone?: string | null; email?: string | null; address?: string | null; city?: string | null; notes?: string | null }[]) {
           if (!c?.name || !c?.phone) continue;
           await tx.customer.upsert({
             where: { phone: String(c.phone) },
             update: {
               name: String(c.name),
+              secondaryPhone: c.secondaryPhone ?? null,
               email: c.email ?? null,
               address: c.address ?? null,
               city: c.city ?? null,
@@ -149,6 +169,7 @@ export async function POST(req: NextRequest) {
             create: {
               name: String(c.name),
               phone: String(c.phone),
+              secondaryPhone: c.secondaryPhone ?? null,
               email: c.email ?? null,
               address: c.address ?? null,
               city: c.city ?? null,

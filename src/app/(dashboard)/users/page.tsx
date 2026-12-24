@@ -21,6 +21,7 @@ interface UserRow {
   name: string;
   email: string;
   role: string;
+  branch?: string | null;
   active: boolean;
   twoFactorEnabled: boolean;
   commissionRate?: number;
@@ -49,7 +50,7 @@ export default function UsersPage() {
   const [selectedLog, setSelectedLog] = useState<AuditLogRow | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER", commissionRate: "0" });
+  const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER", branch: "", commissionRate: "0" });
 
   const [resetUser, setResetUser] = useState<UserRow | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -114,7 +115,7 @@ export default function UsersPage() {
     }
     toast.success(t("common.saved"));
     setDialogOpen(false);
-    setFormState({ name: "", email: "", password: "", role: "CASHIER", commissionRate: "0" });
+    setFormState({ name: "", email: "", password: "", role: "CASHIER", branch: "", commissionRate: "0" });
     queryClient.invalidateQueries({ queryKey: ["users"] });
   }
 
@@ -176,6 +177,7 @@ export default function UsersPage() {
                   <TableHead>{t("common.name")}</TableHead>
                   <TableHead>{t("common.email")}</TableHead>
                   <TableHead>{t("common.role")}</TableHead>
+                  <TableHead>{t("repairs.branch")}</TableHead>
                   <TableHead>{t("users.commission")}</TableHead>
                   <TableHead>2FA</TableHead>
                   <TableHead>{t("common.status")}</TableHead>
@@ -193,6 +195,19 @@ export default function UsersPage() {
                           <option key={r} value={r}>{t(`role.${r}`)}</option>
                         ))}
                       </Select>
+                    </TableCell>
+                    <TableCell>
+                      <Input
+                        defaultValue={u.branch ?? ""}
+                        placeholder={t("repairs.allBranches")}
+                        onBlur={(e) => {
+                          const val = e.target.value.trim();
+                          if (val !== (u.branch ?? "")) {
+                            patchUser(u.id, { branch: val || null });
+                          }
+                        }}
+                        className="h-8 w-28 text-xs"
+                      />
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1" dir="ltr">
@@ -343,6 +358,10 @@ export default function UsersPage() {
             <div className="space-y-1">
               <Label>{t("users.commission")} (%)</Label>
               <Input type="number" min="0" max="100" value={form.commissionRate} onChange={set("commissionRate")} dir="ltr" />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <Label>{t("repairs.branch")} ({t("common.optional")})</Label>
+              <Input value={form.branch} onChange={set("branch")} placeholder={t("repairs.allBranches")} />
             </div>
           </div>
           <DialogFooter>

@@ -716,6 +716,7 @@ const fr: Record<string, string> = {
   "wizard.title": "Assistant de réception téléphone",
   "wizard.unlockConsent": "Consentement limité de déverrouillage pour test",
   "wizard.unlockConsentHint": "Ne pas demander de code PIN par défaut ; noter uniquement la procédure sécurisée si nécessaire",
+  "dashboard.expiringWarranties": "Garanties expirant bientôt (7 jours)",
 };
 
 export default fr;

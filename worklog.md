@@ -137,3 +137,14 @@ Work Log:
 - Full Lifecycle Backend APIs: Added /api/repairs/[id]/diagnoses, /quotes, /tasks, /quality-checks, /deliver, and /api/reports/repairs (+ CSV export); upgraded /api/repairs, /api/repairs/[id], /status (quote approval, core QC failure, credit delivery gates), /parts (PLANNED vs atomic single-deduction ISSUED vs documented reverse-movement RETURNED), /payment (RepairPayment ledger with PAY-... refs), /photos, /warranty-claim (explicit warranty inspection decision + linked re-repair), and /api/tracking/[ticket]/approve.
 - Frontend UX: Built 6-step Phone Intake Wizard (src/components/repairs/intake-wizard.tsx) with printable intake receipt & double-submit protection; upgraded /repairs with KPI cards, search, status/tech/branch/priority/date filters, and 7-column Kanban; rebuilt /repairs/[id] into a 10-tab lifecycle workspace with modular tab components; integrated Repair Lifecycle Analytics & CSV export in /reports and branch/credit-delivery settings in /settings.
 - Trilingual Parity & E2E Tests: Added 171 keys across ar/en/fr locales; added src/__tests__/repair-lifecycle.test.ts covering all 12 Section 17 acceptance criteria. Verified 115/115 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build all passing with 0 errors.
+---
+Task ID: v0.10-wave10
+Agent: Antigravity
+Task: Platform-Wide Lifecycle Integration (Backup Schema v5, Staff Branch Management UI/API, Proactive Workshop Alerts, Accurate Issued-Parts COGS & Branch-Isolated Search)
+
+Work Log:
+- Backup & Restore Schema v5: Extended GET/POST /api/backup to export all 6 repair lifecycle tables (repairDiagnoses, repairQuotes, repairTasks, repairQualityChecks, repairPayments, repairWarranties) plus User.branch and Customer.secondaryPhone while keeping full v0.4.0 backward compatibility.
+- Multi-Branch Staff Management: Added User.branch to GET/POST /api/users, PATCH /api/users/[id] (with audit logging), and inline editable Branch column + creation input in /users.
+- Dashboard Lifecycle Intelligence & Proactive Alerts: Updated /api/dashboard/stats to enforce branch scoping, exclude UNREPAIRABLE from active/overdue counts, include WAITING_APPROVAL in pendingQuotes, compute repairPartsCost strictly from ISSUED parts (excluding PLANNED/RETURNED), surface waitingPartsRepairs and 7-day expiringWarranties cards in /dashboard, and auto-generate 24h-deduplicated proactive Notification alerts for overdue repairs and expiring warranties.
+- Branch-Isolated Global Search & Customer 360°: Scoped /api/search repair results to the user's branch and added secondaryPhone matching across customers and repairs; enabled secondaryPhone display & editing in /customers/[id] and PATCH /api/customers/[id].
+- Verification: Added trilingual key (dashboard.expiringWarranties) and end-to-end integration test in src/__tests__/api-routes.test.ts; verified 116/116 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build passing with 0 errors.

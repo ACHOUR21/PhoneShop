@@ -1,5 +1,6 @@
 import { isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { getUserBranch } from "@/lib/repair-lifecycle";
 
 function startOfDay(d: Date) {
   const x = new Date(d);
@@ -7,11 +8,68 @@ function startOfDay(d: Date) {
   return x;
 }
 
+const CLOSED_REPAIR_STATUSES = ["DELIVERED", "CANCELLED", "UNREPAIRABLE"];
+
+// Deduplicated 24h proactive workshop alerts for overdue repairs and expiring warranties
+async function syncProactiveWorkshopAlerts(
+  overdueRepairs: { id: string; ticketNumber: string; brand: string; model: string }[],
+  expiringWarranties: { id: string; repairId: string; endsAt: Date; repair?: { ticketNumber?: string; brand?: string; model?: string } | null }[],
+) {
+  try {
+    const since24h = new Date(Date.now() - 24 * 3600 * 1000);
+    const recent = await prisma.notification.findMany({
+      where: { createdAt: { gte: since24h } },
+      select: { title: true, link: true },
+      take: 200,
+    });
+    const seen = new Set(recent.map((n) => `${n.title}|${n.link ?? ""}`));
+
+    for (const r of overdueRepairs.slice(0, 5)) {
+      const title = `تأخر إصلاح: ${r.ticketNumber}`;
+      const link = `/repairs/${r.id}`;
+      if (!seen.has(`${title}|${link}`)) {
+        await prisma.notification.create({
+          data: {
+            title,
+            message: `${r.brand} ${r.model} تجاوز التاريخ المتوقع للإنجاز`,
+            type: "warning",
+            link,
+          },
+        });
+        seen.add(`${title}|${link}`);
+      }
+    }
+
+    for (const w of expiringWarranties.slice(0, 5)) {
+      const ticket = w.repair?.ticketNumber ?? w.repairId;
+      const title = `اقتراب انتهاء الضمان: ${ticket}`;
+      const link = `/repairs/${w.repairId}?tab=warranty`;
+      if (!seen.has(`${title}|${link}`)) {
+        await prisma.notification.create({
+          data: {
+            title,
+            message: `${w.repair?.brand ?? ""} ${w.repair?.model ?? ""} — ينتهي الضمان في ${new Date(w.endsAt).toISOString().slice(0, 10)}`.trim(),
+            type: "info",
+            link,
+          },
+        });
+        seen.add(`${title}|${link}`);
+      }
+    }
+  } catch {
+    // Non-blocking: never fail dashboard load on notification sync
+  }
+}
+
 export async function GET() {
   const auth = await requirePermissionApi("dashboard.view");
   if (isAuthResponse(auth)) return auth;
 
+  const userBranch = await getUserBranch(auth.userId);
+  const branchFilter = userBranch ? { branch: userBranch } : {};
+
   const now = new Date();
+  const in7Days = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const todayStart = startOfDay(now);
   const weekStart = new Date(now.getTime() - 6 * 24 * 3600 * 1000);
@@ -36,16 +94,17 @@ export async function GET() {
     }),
     prisma.sale.aggregate({ _sum: { total: true }, where: { createdAt: { gte: todayStart }, status: { in: ["COMPLETED", "PENDING"] } } }),
     prisma.repair.findMany({
-      where: { createdAt: { gte: monthStart }, status: { not: "CANCELLED" } },
+      where: { ...branchFilter, createdAt: { gte: monthStart }, status: { not: "CANCELLED" } },
       include: { parts: true },
     }),
     prisma.expense.aggregate({ _sum: { amount: true }, where: { date: { gte: monthStart } } }),
-    prisma.repair.count({ where: { status: { notIn: ["DELIVERED", "CANCELLED"] } } }),
-    prisma.repair.count({ where: { status: "READY" } }),
+    prisma.repair.count({ where: { ...branchFilter, status: { notIn: CLOSED_REPAIR_STATUSES } } }),
+    prisma.repair.count({ where: { ...branchFilter, status: "READY" } }),
     prisma.customer.count(),
     prisma.product.findMany({ select: { id: true, sku: true, name: true, quantity: true, minQuantity: true } }),
-    prisma.repair.groupBy({ by: ["status"], _count: { status: true } }),
+    prisma.repair.groupBy({ by: ["status"], where: branchFilter, _count: { status: true } }),
     prisma.repair.findMany({
+      where: branchFilter,
       orderBy: { createdAt: "desc" },
       take: 5,
       select: { id: true, ticketNumber: true, brand: true, model: true, status: true },
@@ -61,11 +120,12 @@ export async function GET() {
     }),
   ]);
 
-  const [overdueRepairs, pendingQuotes, readyRepairs, supplierAgg] = await Promise.all([
+  const [overdueRepairs, pendingQuotes, waitingPartsRepairs, readyRepairs, expiringWarrantiesRaw, supplierAgg] = await Promise.all([
     prisma.repair.findMany({
       where: {
+        ...branchFilter,
         dueDate: { lt: now },
-        status: { notIn: ["DELIVERED", "CANCELLED"] },
+        status: { notIn: CLOSED_REPAIR_STATUSES },
       },
       include: { customer: { select: { name: true, phone: true } } },
       orderBy: { dueDate: "asc" },
@@ -73,21 +133,66 @@ export async function GET() {
     }),
     prisma.repair.findMany({
       where: {
-        quoteStatus: "PENDING",
-        status: { notIn: ["DELIVERED", "CANCELLED"] },
+        ...branchFilter,
+        OR: [{ quoteStatus: "PENDING" }, { quoteStatus: "PENDING_APPROVAL" }, { status: "WAITING_APPROVAL" }],
+        status: { notIn: CLOSED_REPAIR_STATUSES },
       },
       include: { customer: { select: { name: true } } },
       orderBy: { updatedAt: "desc" },
       take: 5,
     }),
     prisma.repair.findMany({
-      where: { status: "READY" },
+      where: { ...branchFilter, status: "WAITING_PARTS" },
+      include: { customer: { select: { name: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 5,
+    }),
+    prisma.repair.findMany({
+      where: { ...branchFilter, status: "READY" },
       include: { customer: { select: { name: true, phone: true } } },
       orderBy: { updatedAt: "desc" },
       take: 6,
     }),
+    prisma.repairWarranty.findMany({
+      where: {
+        status: "ACTIVE",
+        endsAt: { gte: now, lte: in7Days },
+      },
+      include: {
+        repair: {
+          select: {
+            id: true,
+            ticketNumber: true,
+            brand: true,
+            model: true,
+            branch: true,
+            customer: { select: { name: true, phone: true } },
+          },
+        },
+      },
+      orderBy: { endsAt: "asc" },
+      take: 10,
+    }),
     prisma.supplier.aggregate({ _sum: { balance: true } }),
   ]);
+
+  const expiringWarranties = (
+    expiringWarrantiesRaw as {
+      id: string;
+      repairId: string;
+      warrantyDays: number;
+      endsAt: Date;
+      repair?: { id?: string; ticketNumber?: string; brand?: string; model?: string; branch?: string; customer?: { name: string; phone: string } | null } | null;
+    }[]
+  )
+    .filter((w) => !userBranch || (w.repair?.branch || "Main") === userBranch)
+    .slice(0, 5);
+
+  // Trigger non-blocking 24h-deduplicated proactive notifications
+  await syncProactiveWorkshopAlerts(
+    overdueRepairs as { id: string; ticketNumber: string; brand: string; model: string }[],
+    expiringWarranties,
+  );
 
   // POS sales revenue + COGS
   let posRevenueMonth = 0;
@@ -99,12 +204,13 @@ export async function GET() {
     }
   }
 
-  // Repair collected revenue + parts cost
+  // Repair collected revenue + actual ISSUED parts cost only (exclude PLANNED / RETURNED)
   let repairRevenueMonth = 0;
   let repairPartsCost = 0;
   for (const r of repairsMonthRows) {
     repairRevenueMonth += Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
-    for (const p of (r.parts ?? []) as { quantity: number; unitCost: number }[]) {
+    for (const p of (r.parts ?? []) as { quantity: number; unitCost: number; status?: string }[]) {
+      if (p.status === "PLANNED" || p.status === "RETURNED") continue;
       repairPartsCost += (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
     }
   }
@@ -149,7 +255,9 @@ export async function GET() {
     lowStockItems: lowStockItems.slice(0, 5),
     overdueRepairs,
     pendingQuotes,
+    waitingPartsRepairs,
     readyRepairs,
+    expiringWarranties,
     revenueByDay: days,
     repairsByStatus: repairsByStatusRaw.map((r) => ({ status: r.status, count: r._count.status })),
     recentRepairs,

@@ -525,4 +525,79 @@ describe("API Route Integration Tests", () => {
     expect(expData.byCategory[0]).toEqual({ category: "rent", amount: 50000 });
     expect(expData.byCategory[1]).toEqual({ category: "utilities", amount: 3500 });
   });
+
+  it("Backup v5 lifecycle tables, Dashboard expiring warranties/proactive alerts, and branch-scoped search work end-to-end", async () => {
+    mockSession.current = { user: { id: adminId, email: "owner@shop.dz", role: "ADMIN", name: "Owner Admin" } };
+
+    // 1. Seed a customer with secondaryPhone + branch-specific repairs + expiring warranty
+    const cust = await prisma.customer.create({
+      data: { name: "Nabil Oran", phone: "0554443322", secondaryPhone: "0770998877" },
+    });
+    const oranRepair = await prisma.repair.create({
+      data: {
+        ticketNumber: "REP-ORAN-001",
+        branch: "Oran",
+        customerId: cust.id,
+        brand: "Xiaomi",
+        model: "Redmi Note 13",
+        issue: "Charging IC",
+        status: "WAITING_PARTS",
+        dueDate: new Date(Date.now() - 3600 * 1000), // overdue
+      },
+    });
+    const algRepair = await prisma.repair.create({
+      data: {
+        ticketNumber: "REP-ALG-001",
+        branch: "Algiers",
+        customerId: cust.id,
+        brand: "Apple",
+        model: "iPhone 14",
+        issue: "Speaker",
+        status: "DELIVERED",
+      },
+    });
+    await prisma.repairWarranty.create({
+      data: {
+        repairId: algRepair.id,
+        warrantyDays: 30,
+        startsAt: new Date(Date.now() - 26 * 24 * 3600 * 1000),
+        endsAt: new Date(Date.now() + 3 * 24 * 3600 * 1000), // expires in 3 days
+        status: "ACTIVE",
+      },
+    });
+
+    // 2. Backup export includes all 6 lifecycle tables & schemaVersion 5
+    const bRes = await backupGET();
+    expect(bRes.status).toBe(200);
+    const bJson = await bRes.json();
+    expect(bJson.schemaVersion).toBe(5);
+    expect(Array.isArray(bJson.data.repairDiagnoses)).toBe(true);
+    expect(Array.isArray(bJson.data.repairQuotes)).toBe(true);
+    expect(Array.isArray(bJson.data.repairTasks)).toBe(true);
+    expect(Array.isArray(bJson.data.repairQualityChecks)).toBe(true);
+    expect(Array.isArray(bJson.data.repairPayments)).toBe(true);
+    expect(Array.isArray(bJson.data.repairWarranties)).toBe(true);
+    expect(bJson.data.repairWarranties.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Dashboard stats surfaces waitingPartsRepairs, expiringWarranties, and deduplicates proactive alerts
+    const d1 = await (await dashboardStatsGET()).json();
+    expect(d1.waitingPartsRepairs.some((r: { id: string }) => r.id === oranRepair.id)).toBe(true);
+    expect(d1.expiringWarranties.some((w: { repairId: string }) => w.repairId === algRepair.id)).toBe(true);
+    const notifCount1 = await prisma.notification.count();
+    await dashboardStatsGET();
+    const notifCount2 = await prisma.notification.count();
+    expect(notifCount2).toBe(notifCount1); // 24h dedup prevents duplicate alerts
+
+    // 4. Branch-scoped technician search only sees their branch & finds customer by secondaryPhone
+    const algTech = await prisma.user.create({
+      data: { name: "Tech Algiers", email: "alg.search@shop.dz", password: "hash", role: "TECHNICIAN", branch: "Algiers" },
+    });
+    mockSession.current = { user: { id: algTech.id, email: algTech.email, role: "TECHNICIAN", name: algTech.name } };
+    const sRes = await searchGET(new NextRequest("http://localhost/api/search?q=0770998877"));
+    expect(sRes.status).toBe(200);
+    const sJson = await sRes.json();
+    expect(sJson.customers.some((c: { id: string }) => c.id === cust.id)).toBe(true);
+    expect(sJson.repairs.some((r: { id: string }) => r.id === algRepair.id)).toBe(true);
+    expect(sJson.repairs.some((r: { id: string }) => r.id === oranRepair.id)).toBe(false);
+  });
 });

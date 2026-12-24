@@ -31,6 +31,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       auditActions.push(`role:${body.role}`);
     }
     if (body.name) data.name = String(body.name);
+    if (body.branch !== undefined) {
+      const b = typeof body.branch === "string" && body.branch.trim() ? body.branch.trim().slice(0, 60) : null;
+      data.branch = b;
+      auditActions.push(`branch:${b ?? "ALL"}`);
+    }
     if (body.commissionRate !== undefined) {
       data.commissionRate = Math.min(100, Math.max(0, Number(body.commissionRate) || 0));
       auditActions.push(`commission:${data.commissionRate}%`);
@@ -50,7 +55,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const user = await prisma.user.update({
       where: { id },
       data,
-      select: { id: true, name: true, email: true, role: true, active: true, twoFactorEnabled: true, commissionRate: true },
+      select: { id: true, name: true, email: true, role: true, branch: true, active: true, twoFactorEnabled: true, commissionRate: true },
     });
 
     if (body.revokeSessions === true || data.active === false || data.password) {

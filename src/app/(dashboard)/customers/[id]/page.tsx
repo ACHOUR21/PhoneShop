@@ -61,7 +61,7 @@ export default function CustomerDetailPage() {
   const id = params.id as string;
   const queryClient = useQueryClient();
   const [editOpen, setEditOpen] = useState(false);
-  const [form, setForm] = useState({ name: "", phone: "", email: "", address: "", city: "", notes: "" });
+  const [form, setForm] = useState({ name: "", phone: "", secondaryPhone: "", email: "", address: "", city: "", notes: "" });
 
   const { data, isLoading } = useQuery({
     queryKey: ["customer", id],
@@ -86,6 +86,7 @@ export default function CustomerDetailPage() {
     setForm({
       name: customer.name ?? "",
       phone: customer.phone ?? "",
+      secondaryPhone: customer.secondaryPhone ?? "",
       email: customer.email ?? "",
       address: customer.address ?? "",
       city: customer.city ?? "",
@@ -197,6 +198,7 @@ export default function CustomerDetailPage() {
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
             <div className="flex justify-between"><span className="text-muted-foreground">{t("common.phone")}</span><span dir="ltr">{customer.phone}</span></div>
+            {customer.secondaryPhone && <div className="flex justify-between"><span className="text-muted-foreground">{t("customers.secondaryPhone")}</span><span dir="ltr">{customer.secondaryPhone}</span></div>}
             {customer.email && <div className="flex justify-between"><span className="text-muted-foreground">{t("common.email")}</span><span>{customer.email}</span></div>}
             {customer.city && <div className="flex justify-between"><span className="text-muted-foreground">{t("common.city")}</span><span>{customer.city}</span></div>}
             {customer.address && <div className="flex justify-between"><span className="text-muted-foreground">{t("common.address")}</span><span>{customer.address}</span></div>}
@@ -245,13 +247,17 @@ export default function CustomerDetailPage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
+              <Label>{t("customers.secondaryPhone")} ({t("common.optional")})</Label>
+              <Input value={form.secondaryPhone} onChange={(e) => setForm((f) => ({ ...f, secondaryPhone: e.target.value }))} dir="ltr" />
+            </div>
+            <div className="space-y-1">
               <Label>{t("common.email")}</Label>
               <Input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} dir="ltr" />
             </div>
-            <div className="space-y-1">
-              <Label>{t("common.city")}</Label>
-              <Input value={form.city} onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))} />
-            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>{t("common.city")}</Label>
+            <Input value={form.city} onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))} />
           </div>
           <div className="space-y-1">
             <Label>{t("common.address")}</Label>

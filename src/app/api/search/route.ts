@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { isAuthResponse, ok, requireAuth } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
 import { hasPermission } from "@/lib/rbac";
+import { getUserBranch } from "@/lib/repair-lifecycle";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth();
@@ -13,10 +14,14 @@ export async function GET(req: NextRequest) {
     return ok({ repairs: [], customers: [], products: [], sales: [], serials: [], tradeIns: [], suppliers: [] });
   }
 
+  const userBranch = await getUserBranch(auth.userId);
+  const branchFilter = userBranch ? { branch: userBranch } : {};
+
   const [repairs, customers, products, sales, serials, tradeIns, suppliers] = await Promise.all([
     hasPermission(auth.role, "repairs.view")
       ? prisma.repair.findMany({
           where: {
+            ...branchFilter,
             OR: [
               { ticketNumber: { contains: q } },
               { brand: { contains: q } },
@@ -24,6 +29,7 @@ export async function GET(req: NextRequest) {
               { serial: { contains: q } },
               { customer: { name: { contains: q } } },
               { customer: { phone: { contains: q } } },
+              { customer: { secondaryPhone: { contains: q } } },
             ],
           },
           include: { customer: { select: { name: true, phone: true } } },
@@ -34,7 +40,12 @@ export async function GET(req: NextRequest) {
     hasPermission(auth.role, "customers.view")
       ? prisma.customer.findMany({
           where: {
-            OR: [{ name: { contains: q } }, { phone: { contains: q } }, { email: { contains: q } }],
+            OR: [
+              { name: { contains: q } },
+              { phone: { contains: q } },
+              { secondaryPhone: { contains: q } },
+              { email: { contains: q } },
+            ],
           },
           orderBy: { createdAt: "desc" },
           take: 5,
