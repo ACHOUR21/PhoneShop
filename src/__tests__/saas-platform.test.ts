@@ -222,4 +222,93 @@ describe("SaaS Multi-Tenancy, Quotas, Billing & Super-Admin E2E", () => {
     const updatedInv = await prisma.subscriptionInvoice.findUnique({ where: { id: chInv.id } });
     expect(updatedInv?.status).toBe("PAID");
   });
+
+  it("validates Algerian Timbre Fiscal, amount-in-words, Inter-Branch Transfers, Storefront, and Cron Maintenance", async () => {
+    const { calculateTimbreFiscal, amountToWordsFr, amountToWordsAr } = await import("@/lib/algerian-invoice");
+    const transfersPOST = (await import("@/app/api/transfers/route")).POST;
+    const transferPATCH = (await import("@/app/api/transfers/[id]/route")).PATCH;
+    const storefrontGET = (await import("@/app/api/shop/[slug]/route")).GET;
+    const cronPOST = (await import("@/app/api/cron/maintenance/route")).POST;
+
+    // 1. Algerian Timbre Fiscal & amount-in-words
+    expect(calculateTimbreFiscal(15000, "cash")).toBe(150);
+    expect(calculateTimbreFiscal(15000, "card")).toBe(0);
+    expect(calculateTimbreFiscal(2_500_000, "cash")).toBe(10000); // Legal cap
+    expect(amountToWordsFr(12500)).toContain("douze mille cinq cents");
+    expect(amountToWordsAr(2000)).toBe("ألفان دينار جزائري");
+
+    // 2. Inter-branch Stock Transfer (BUSINESS plan)
+    const bizTenant = await prisma.tenant.create({
+      data: { slug: "biz-chain", name: "Biz Chain GSM", planCode: "BUSINESS", subscriptionStatus: "ACTIVE", active: true },
+    });
+    const bizOwner = await prisma.user.create({
+      data: { tenantId: bizTenant.id, name: "Biz Admin", email: "biz@chain.dz", password: "hash", role: "ADMIN" },
+    });
+    const prod = await prisma.product.create({
+      data: { tenantId: bizTenant.id, sku: "TRF-IP15", name: "iPhone 15 Screen", category: "spare_part", costPrice: 10000, sellPrice: 18000, quantity: 10 },
+    });
+    mockSession.current = {
+      user: { id: bizOwner.id, email: bizOwner.email, role: "ADMIN", name: bizOwner.name, tenantId: bizTenant.id },
+    };
+
+    const trfRes = await transfersPOST(
+      jsonReq("http://localhost/api/transfers", "POST", {
+        fromBranch: "Algiers",
+        toBranch: "Oran",
+        productId: prod.id,
+        quantity: 3,
+      }),
+    );
+    expect(trfRes.status).toBe(201);
+    const trfData = await trfRes.json();
+    expect((await prisma.product.findUnique({ where: { id: prod.id } }))?.quantity).toBe(7);
+
+    // Confirm receipt at destination branch
+    const recvRes = await transferPATCH(
+      jsonReq(`http://localhost/api/transfers/${trfData.transfer.id}`, "PATCH", { action: "receive" }),
+      { params: Promise.resolve({ id: trfData.transfer.id }) },
+    );
+    expect(recvRes.status).toBe(200);
+    expect((await prisma.product.findUnique({ where: { id: prod.id } }))?.quantity).toBe(10);
+
+    // 3. Public Mini-Storefront serves only that tenant's in-stock products
+    const sfRes = await storefrontGET(new NextRequest("http://localhost/api/shop/biz-chain"), {
+      params: Promise.resolve({ slug: "biz-chain" }),
+    });
+    expect(sfRes.status).toBe(200);
+    const sfData = await sfRes.json();
+    expect(sfData.shop.name).toBe("Biz Chain GSM");
+    expect(sfData.products.some((p: { id: string }) => p.id === prod.id)).toBe(true);
+
+    // 4. Cron Maintenance endpoint authenticates via CRON_SECRET and expires outdated quotes
+    process.env.CRON_SECRET = "cron_secret_test_token";
+    const cust = await prisma.customer.create({
+      data: { tenantId: bizTenant.id, name: "Cron Cust", phone: "0551110099" },
+    });
+    const rep = await prisma.repair.create({
+      data: { tenantId: bizTenant.id, ticketNumber: "REP-CRON-01", customerId: cust.id, brand: "Samsung", model: "A54", issue: "Mic", status: "WAITING_APPROVAL" },
+    });
+    const expiredQ = await prisma.repairQuote.create({
+      data: {
+        repairId: rep.id,
+        version: 1,
+        faultSummary: "Mic",
+        proposedWork: "Replace mic",
+        total: 2500,
+        status: "PENDING_APPROVAL",
+        validUntil: new Date(Date.now() - 3600 * 1000),
+      },
+    });
+    mockSession.current = null;
+    const cronRes = await cronPOST(
+      new NextRequest("http://localhost/api/cron/maintenance", {
+        method: "POST",
+        headers: { authorization: "Bearer cron_secret_test_token" },
+      }),
+    );
+    expect(cronRes.status).toBe(200);
+    const cronData = await cronRes.json();
+    expect(cronData.summary.expiredQuotes).toBeGreaterThanOrEqual(1);
+    expect((await prisma.repairQuote.findUnique({ where: { id: expiredQ.id } }))?.status).toBe("EXPIRED");
+  });
 });

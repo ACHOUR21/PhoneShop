@@ -246,6 +246,12 @@ export default function BillingPage() {
                   {t("nav.tracking")}
                 </Button>
               </a>
+              <a href={`/shop/${tenant.slug}`} target="_blank" rel="noreferrer">
+                <Button size="sm" variant="outline">
+                  <ExternalLink className="size-4" />
+                  /shop/{tenant.slug}
+                </Button>
+              </a>
             </div>
           </CardContent>
         </Card>

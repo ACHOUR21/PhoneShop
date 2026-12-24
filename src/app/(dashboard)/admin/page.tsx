@@ -103,9 +103,32 @@ export default function SuperAdminPage() {
     (inv: PendingInvoiceRow) => inv.status === "PENDING",
   );
 
+  async function runMaintenance() {
+    const res = await fetch("/api/cron/maintenance", { method: "POST" });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    const s = d.summary;
+    toast.success(t("common.success"), {
+      description: `Quotes expired: ${s?.expiredQuotes ?? 0} · Alerts: ${s?.alertsCreated ?? 0} · Past-due: ${s?.pastDueTenants ?? 0}`,
+    });
+    queryClient.invalidateQueries({ queryKey: ["admin-tenants"] });
+  }
+
   return (
     <div className="space-y-6">
-      <PageHeader title={t("saas.adminTitle")} description={t("saas.adminSubtitle")} />
+      <PageHeader
+        title={t("saas.adminTitle")}
+        description={t("saas.adminSubtitle")}
+        action={
+          <Button size="sm" variant="outline" onClick={runMaintenance}>
+            <Clock className="size-4" />
+            Cron Maintenance
+          </Button>
+        }
+      />
 
       {/* SaaS Executive KPIs */}
       {kpis && (

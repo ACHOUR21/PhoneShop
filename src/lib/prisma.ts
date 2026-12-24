@@ -326,10 +326,19 @@ function migrate(db: DatabaseSync) {
       status TEXT NOT NULL DEFAULT 'PENDING', proofReference TEXT, proofNote TEXT,
       reviewedById TEXT, paidAt TEXT, periodStart TEXT, periodEnd TEXT, createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS StockTransfer (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      referenceNumber TEXT UNIQUE NOT NULL, fromBranch TEXT NOT NULL, toBranch TEXT NOT NULL,
+      productId TEXT NOT NULL REFERENCES Product(id) ON DELETE CASCADE,
+      quantity INTEGER NOT NULL DEFAULT 1, imei TEXT, status TEXT NOT NULL DEFAULT 'IN_TRANSIT',
+      notes TEXT, createdById TEXT, receivedById TEXT, receivedAt TEXT,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_branch_tenant ON Branch(tenantId);
     CREATE INDEX IF NOT EXISTS idx_sub_inv_tenant ON SubscriptionInvoice(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_transfer_tenant ON StockTransfer(tenantId);
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
     CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
@@ -472,6 +481,15 @@ const MODELS: Record<string, ModelDef> = {
     bools: [],
     relations: {
       tenant: { model: "tenant", fk: "tenantId", many: false },
+    },
+  },
+  stockTransfer: {
+    table: "StockTransfer",
+    pk: "id",
+    dates: ["receivedAt", "createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      product: { model: "product", fk: "productId", many: false },
     },
   },
   user: {
@@ -1242,6 +1260,7 @@ export const prisma = {
   tenant: delegate("tenant"),
   branch: delegate("branch"),
   subscriptionInvoice: delegate("subscriptionInvoice"),
+  stockTransfer: delegate("stockTransfer"),
   user: delegate("user"),
   session: delegate("session"),
   passwordResetToken: delegate("passwordResetToken"),

@@ -169,3 +169,16 @@ Work Log:
 - Phase 2 (Plans, Quotas & Billing): Created browser-safe src/lib/saas-plans.ts (STARTER / PRO / BUSINESS DZD pricing & quotas), /api/billing (Chargily Pay v2 Checkout + BaridiMob/CCP transfer proof submission), HMAC-SHA256 verified /api/billing/webhook/chargily, and /billing UI (quotas, branches CRUD, plan upgrade cards, invoice ledger).
 - Phase 3 (Onboarding & Super-Admin): Built public atomic 3-step /onboarding wizard + POST /api/onboarding (14-day free trial) and Super-Admin SaaS Control Console /admin + /api/admin/tenants + /api/admin/invoices/[id] (MRR KPIs, 1-click BaridiMob/CCP approval, tenant plan/extension/suspend management); updated Sidebar and proxy middleware.
 - Verification: Added 41 trilingual ar/en/fr keys and src/__tests__/saas-platform.test.ts; verified 118/118 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build (64 routes) passing with 0 errors.
+---
+Task ID: v1.1-saas-phases-4-5
+Agent: Antigravity
+Task: SaaS Phases 4-5 (Inter-Branch Stock Transfers, Algerian Timbre Fiscal & Amount-in-Words, Public Mini-Storefront /shop/[slug], Scheduled Production Cron Maintenance)
+
+Work Log:
+- Phase 4 (Commercial SaaS Differentiation):
+  - Inter-Branch Stock & IMEI Transfers: Added StockTransfer model to prisma/schema.prisma and src/lib/prisma.ts; built BUSINESS-plan-gated /api/transfers and /api/transfers/[id] (receive/cancel) with atomic StockMovement logging.
+  - Algerian Legal Invoicing Engine: Created browser-safe src/lib/algerian-invoice.ts implementing official Algerian cash Timbre Fiscal (1% capped at 10,000 DZD, 0 DZD for non-cash) and Arabic/French DZD amount-in-words converters.
+  - Public Mini-Storefront: Built rate-limited /api/shop/[slug] and /shop/[slug] showcasing each tenant's in-stock products & verified Trade-In used phones with direct WhatsApp ordering; wired /onboarding CTA on Landing page and storefront shortcut in /billing.
+- Phase 5 (Production Maintenance Automation):
+  - Built POST /api/cron/maintenance (CRON_SECRET Bearer or Super-Admin auth) to auto-expire overdue RepairQuotes, transition past-grace subscriptions to PAST_DUE, and emit 24h-deduplicated overdue/warranty notifications; added manual trigger button in /admin.
+- Verification: Expanded src/__tests__/saas-platform.test.ts with full Phase 4-5 assertions; verified 119/119 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build (66 routes) passing with 0 errors.

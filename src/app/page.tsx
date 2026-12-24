@@ -52,8 +52,8 @@ export default function LandingPage() {
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-lg text-muted-foreground">{t("landing.heroDesc")}</p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-            <Link href="/register">
-              <Button size="lg">{t("landing.getStarted")}</Button>
+            <Link href="/onboarding">
+              <Button size="lg">{t("saas.launchShop")}</Button>
             </Link>
             <Link href="/tracking">
               <Button size="lg" variant="outline">

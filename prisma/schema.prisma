@@ -405,6 +405,7 @@ model Product {
   repairParts     RepairPart[]
   stockMovements  StockMovement[]
   serializedItems SerializedItem[]
+  stockTransfers  StockTransfer[]
 }
 
 model StockMovement {
@@ -647,4 +648,25 @@ model SupplierPayment {
   createdById   String?
   createdBy     User?    @relation(fields: [createdById], references: [id])
   createdAt     DateTime @default(now())
+}
+
+model StockTransfer {
+  id              String    @id @default(cuid())
+  tenantId        String    @default("default-tenant")
+  referenceNumber String    @unique
+  fromBranch      String
+  toBranch        String
+  productId       String
+  product         Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity        Int       @default(1)
+  imei            String?
+  status          String    @default("IN_TRANSIT") // IN_TRANSIT | RECEIVED | CANCELLED
+  notes           String?
+  createdById     String?
+  receivedById    String?
+  receivedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([tenantId])
 }
