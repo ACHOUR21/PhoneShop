@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const where: Record<string, unknown> = {};
+  const where: Record<string, unknown> = { tenantId: auth.tenantId };
   if (status) where.status = status;
   if (paymentMethod) where.paymentMethod = paymentMethod;
   if (search) {
@@ -107,6 +107,7 @@ export async function POST(req: NextRequest) {
 
       const created = await tx.sale.create({
         data: {
+          tenantId: auth.tenantId,
           invoiceNumber,
           customerId: customerId || null,
           subtotal,

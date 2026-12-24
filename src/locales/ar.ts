@@ -760,6 +760,20 @@ const ar: Record<string, string> = {
   "saas.whiteLabelTracking": "رابط تتبع الزبائن الخاص بمتجرك",
   "saas.year": "سنة",
   "saas.yearly": "سنوي",
+  "nav.transfers": "نقل المخزون",
+  "transfers.title": "نقل المخزون بين الفروع",
+  "transfers.subtitle": "إرسال واستلام قطع الغيار والهواتف (IMEI) بين فروع المتجر بسندات موثقة",
+  "transfers.new": "نقل مخزون جديد",
+  "transfers.route": "المسار (من ← إلى)",
+  "transfers.fromBranch": "الفرع المرسل",
+  "transfers.toBranch": "الفرع المستقبل",
+  "transfers.receive": "تأكيد الاستلام",
+  "transfers.slipTitle": "سند نقل مخزون (Bon de Transfert)",
+  "transferStatus.IN_TRANSIT": "في الطريق",
+  "transferStatus.RECEIVED": "تم الاستلام",
+  "transferStatus.CANCELLED": "ملغى",
+  "sales.timbreFiscal": "طابع الجباية (Timbre)",
+  "common.offlineBanner": "الاتصال بالإنترنت منقطع — قد لا تُحفظ التعديلات حتى عودة الاتصال",
 };
 
 export default ar;

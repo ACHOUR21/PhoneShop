@@ -182,3 +182,14 @@ Work Log:
 - Phase 5 (Production Maintenance Automation):
   - Built POST /api/cron/maintenance (CRON_SECRET Bearer or Super-Admin auth) to auto-expire overdue RepairQuotes, transition past-grace subscriptions to PAST_DUE, and emit 24h-deduplicated overdue/warranty notifications; added manual trigger button in /admin.
 - Verification: Expanded src/__tests__/saas-platform.test.ts with full Phase 4-5 assertions; verified 119/119 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build (66 routes) passing with 0 errors.
+---
+Task ID: v1.2-wave12
+Agent: Antigravity
+Task: Complete SaaS Operational Isolation, Inter-Branch Transfers UI, Algerian POS Legal Facture & Offline Banner
+
+Work Log:
+- End-to-End Multi-Tenant Isolation: Enforced tenantId scoping on GET/POST across products (/api/products), sales (/api/sales), expenses (/api/expenses), and trade-ins (/api/trade-ins, including generated inventory products).
+- Inter-Branch Transfers Workspace: Built /transfers UI (src/app/(dashboard)/transfers/page.tsx) with branch/product selectors, IMEI field, 1-click Confirm Receipt & Cancel controls, and printable Bon de Transfert; wired into Sidebar and proxy middleware.
+- Algerian Legal POS Invoice: Integrated official Algerian cash Timbre Fiscal (1% capped at 10,000 DZD) and Arabic/French DZD amount-in-words directly into printable POS receipts in /sales.
+- Offline Connection Resilience: Created OfflineBanner component (src/components/layout/offline-banner.tsx) mounted in DashboardShell for instant live offline detection; added 14 trilingual keys across ar/en/fr.
+- Verification: Verified 119/119 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build (67 routes) passing with 0 errors.

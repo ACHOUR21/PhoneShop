@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowLeftRight,
   BarChart3,
   Building2,
   CreditCard,
@@ -33,6 +34,7 @@ const NAV_ITEMS: { href: string; icon: typeof LayoutDashboard; labelKey: string;
   { href: "/customers", icon: Users, labelKey: "nav.customers", permission: "customers.view" },
   { href: "/sales", icon: ShoppingCart, labelKey: "nav.sales", permission: "sales.view" },
   { href: "/inventory", icon: Package, labelKey: "nav.inventory", permission: "inventory.view" },
+  { href: "/transfers", icon: ArrowLeftRight, labelKey: "nav.transfers", permission: "inventory.view" },
   { href: "/trade-ins", icon: RefreshCw, labelKey: "nav.tradeIns", permission: "inventory.view" },
   { href: "/purchase-orders", icon: ShoppingBag, labelKey: "nav.purchaseOrders", permission: "purchasing.view" },
   { href: "/suppliers", icon: Building2, labelKey: "nav.suppliers", permission: "purchasing.view" },

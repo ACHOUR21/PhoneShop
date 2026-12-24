@@ -8,6 +8,7 @@ import { useState, type ReactNode } from "react";
 import { useTranslation } from "@/hooks/use-translation";
 import { permissionForRoute, hasPermission } from "@/lib/rbac";
 import { Header } from "./header";
+import { OfflineBanner } from "./offline-banner";
 import { Sidebar } from "./sidebar";
 
 export function DashboardShell({ children }: { children: ReactNode }) {
@@ -44,6 +45,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
+        <OfflineBanner />
         <Header onMenu={() => setSidebarOpen(true)} />
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
       </div>

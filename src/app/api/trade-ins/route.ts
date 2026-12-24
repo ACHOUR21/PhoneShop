@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const where: Record<string, unknown> = {};
+  const where: Record<string, unknown> = { tenantId: auth.tenantId };
   if (status) where.status = status;
   if (search) {
     where.OR = [
@@ -87,6 +87,7 @@ export async function POST(req: NextRequest) {
         const productName = `${data.brand} ${data.model}${data.storage ? ` ${data.storage}` : ""} (Used)`;
         const product = await tx.product.create({
           data: {
+            tenantId: auth.tenantId,
             sku,
             name: productName,
             category: "phones",
@@ -128,6 +129,7 @@ export async function POST(req: NextRequest) {
 
       return tx.tradeIn.create({
         data: {
+          tenantId: auth.tenantId,
           referenceNumber,
           sellerName: data.sellerName,
           sellerPhone: data.sellerPhone,

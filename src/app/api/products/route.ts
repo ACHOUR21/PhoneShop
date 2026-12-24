@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const where: Record<string, unknown> = {};
+  const where: Record<string, unknown> = { tenantId: auth.tenantId };
   if (category) where.category = category;
   if (search) {
     where.OR = [
@@ -59,6 +59,7 @@ export async function POST(req: NextRequest) {
     const product = await prisma.$transaction(async (tx) => {
       const created = await tx.product.create({
         data: {
+          tenantId: auth.tenantId,
           sku: parsed.data.sku,
           name: parsed.data.name,
           category: parsed.data.category,

@@ -34,6 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { usePermission } from "@/hooks/use-permission";
 import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
+import { amountToWordsAr, amountToWordsFr, calculateTimbreFiscal } from "@/lib/algerian-invoice";
 import { PAYMENT_METHODS, SALE_STATUSES } from "@/lib/constants";
 import { buildWhatsAppUrl, formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
@@ -93,7 +94,7 @@ interface SaleRow {
 }
 
 export default function SalesPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { defaultTaxRate } = useShopSettings();
   const canCreate = usePermission("sales.create");
   const canRefund = usePermission("sales.refund");
@@ -851,8 +852,20 @@ export default function SalesPage() {
               <div className="flex justify-between"><span>{t("common.subtotal")}</span><span>{formatCurrency(receiptSale.subtotal)}</span></div>
               {receiptSale.discount > 0 && <div className="flex justify-between"><span>{t("common.discount")}</span><span>-{formatCurrency(receiptSale.discount)}</span></div>}
               {receiptSale.tax > 0 && <div className="flex justify-between"><span>{t("common.tax")}</span><span>{formatCurrency(receiptSale.tax)}</span></div>}
+              {(() => {
+                const timbre = calculateTimbreFiscal(receiptSale.total, receiptSale.paymentMethod);
+                return timbre > 0 ? (
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>{t("sales.timbreFiscal")} (1%)</span>
+                    <span>{formatCurrency(timbre)}</span>
+                  </div>
+                ) : null;
+              })()}
               <div className="flex justify-between text-base font-bold pt-1 border-t"><span>{t("common.total")}</span><span>{formatCurrency(receiptSale.total)}</span></div>
               <div className="flex justify-between"><span>{t("sales.amountPaid")}</span><span>{formatCurrency(receiptSale.amountPaid)}</span></div>
+              <p className="pt-1 text-[11px] italic text-muted-foreground">
+                {language === "ar" ? amountToWordsAr(receiptSale.total) : amountToWordsFr(receiptSale.total)}
+              </p>
             </div>
             {receiptShop?.receipt_footer && (
               <p className="text-center text-xs text-muted-foreground border-t pt-2">{receiptShop.receipt_footer}</p>

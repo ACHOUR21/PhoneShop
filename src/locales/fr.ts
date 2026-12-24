@@ -760,6 +760,20 @@ const fr: Record<string, string> = {
   "saas.whiteLabelTracking": "Lien de suivi personnalisé",
   "saas.year": "an",
   "saas.yearly": "Annuel",
+  "nav.transfers": "Transferts de stock",
+  "transfers.title": "Transferts de stock inter-agences",
+  "transfers.subtitle": "Expédiez et réceptionnez pièces et téléphones (IMEI) entre vos agences",
+  "transfers.new": "Nouveau transfert",
+  "transfers.route": "Trajet (De → Vers)",
+  "transfers.fromBranch": "Agence source",
+  "transfers.toBranch": "Agence destination",
+  "transfers.receive": "Confirmer réception",
+  "transfers.slipTitle": "Bon de Transfert",
+  "transferStatus.IN_TRANSIT": "En transit",
+  "transferStatus.RECEIVED": "Réceptionné",
+  "transferStatus.CANCELLED": "Annulé",
+  "sales.timbreFiscal": "Droit de timbre",
+  "common.offlineBanner": "Connexion Internet perdue — les modifications seront bloquées jusqu'au rétablissement",
 };
 
 export default fr;

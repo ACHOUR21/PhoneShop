@@ -760,6 +760,20 @@ const en: Record<string, string> = {
   "saas.whiteLabelTracking": "Branded Customer Tracking Link",
   "saas.year": "year",
   "saas.yearly": "Yearly",
+  "nav.transfers": "Stock Transfers",
+  "transfers.title": "Inter-Branch Stock Transfers",
+  "transfers.subtitle": "Dispatch and receive spare parts & IMEI phones across branches with audit trails",
+  "transfers.new": "New Stock Transfer",
+  "transfers.route": "Route (From → To)",
+  "transfers.fromBranch": "Source Branch",
+  "transfers.toBranch": "Destination Branch",
+  "transfers.receive": "Confirm Receipt",
+  "transfers.slipTitle": "Transfer Note (Bon de Transfert)",
+  "transferStatus.IN_TRANSIT": "In Transit",
+  "transferStatus.RECEIVED": "Received",
+  "transferStatus.CANCELLED": "Cancelled",
+  "sales.timbreFiscal": "Stamp Duty (Timbre)",
+  "common.offlineBanner": "You are offline — changes cannot be synced until connection returns",
 };
 
 export default en;
