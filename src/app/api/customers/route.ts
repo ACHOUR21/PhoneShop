@@ -12,16 +12,15 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const where = search
-    ? {
-        OR: [
-          { name: { contains: search } },
-          { phone: { contains: search } },
-          { secondaryPhone: { contains: search } },
-          { email: { contains: search } },
-        ],
-      }
-    : {};
+  const where: Record<string, unknown> = { tenantId: auth.tenantId };
+  if (search) {
+    where.OR = [
+      { name: { contains: search } },
+      { phone: { contains: search } },
+      { secondaryPhone: { contains: search } },
+      { email: { contains: search } },
+    ];
+  }
 
   const [total, customers] = await Promise.all([
     prisma.customer.count({ where }),
@@ -51,6 +50,7 @@ export async function POST(req: NextRequest) {
 
     const customer = await prisma.customer.create({
       data: {
+        tenantId: auth.tenantId,
         name: parsed.data.name,
         phone: parsed.data.phone,
         secondaryPhone: parsed.data.secondaryPhone || null,

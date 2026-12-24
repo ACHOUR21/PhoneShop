@@ -102,6 +102,8 @@ export const authOptions: NextAuthOptions = {
           name: user.name,
           email: user.email,
           role: user.role,
+          tenantId: user.tenantId ?? "default-tenant",
+          isSuperAdmin: Boolean(user.isSuperAdmin),
           language: user.language,
           sessionId: dbSession.id,
         } as { id: string; name: string; email: string };
@@ -111,9 +113,11 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     async jwt({ token, user, trigger, session }) {
       if (user) {
-        const u = user as { id: string; role?: string; language?: string; sessionId?: string };
+        const u = user as { id: string; role?: string; tenantId?: string; isSuperAdmin?: boolean; language?: string; sessionId?: string };
         token.id = u.id;
         token.role = u.role ?? "VIEWER";
+        token.tenantId = u.tenantId ?? "default-tenant";
+        token.isSuperAdmin = Boolean(u.isSuperAdmin);
         token.language = u.language ?? "ar";
         token.sessionId = u.sessionId ?? null;
         token.revoked = false;
@@ -124,18 +128,20 @@ export const authOptions: NextAuthOptions = {
         if ((session as { name?: string }).name) token.name = (session as { name: string }).name;
       }
 
-      // Live verification against DB: check user active + session not revoked + sync role changes
+      // Live verification against DB: check user active + session not revoked + sync role/tenant changes
       if (token.id) {
         try {
           const dbUser = await prisma.user.findUnique({
             where: { id: String(token.id) },
-            select: { active: true, role: true },
+            select: { active: true, role: true, tenantId: true, isSuperAdmin: true },
           });
           if (!dbUser || !dbUser.active) {
             token.revoked = true;
             return token;
           }
           token.role = dbUser.role;
+          token.tenantId = dbUser.tenantId ?? "default-tenant";
+          token.isSuperAdmin = Boolean(dbUser.isSuperAdmin);
 
           if (token.sessionId) {
             const dbSession = await prisma.session.findUnique({
@@ -160,6 +166,8 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         (session.user as { id?: string }).id = token.id as string;
         (session.user as { role?: string }).role = (token.role as string) ?? "VIEWER";
+        (session.user as { tenantId?: string }).tenantId = (token.tenantId as string) ?? "default-tenant";
+        (session.user as { isSuperAdmin?: boolean }).isSuperAdmin = Boolean(token.isSuperAdmin);
         (session.user as { language?: string }).language = (token.language as string) ?? "ar";
         (session.user as { sessionId?: string | null }).sessionId = (token.sessionId as string | null) ?? null;
       }

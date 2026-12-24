@@ -17,6 +17,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tick
     where: { ticketNumber: decodeURIComponent(ticket).trim() },
     select: {
       ticketNumber: true,
+      tenantId: true,
       deviceType: true,
       brand: true,
       model: true,
@@ -39,9 +40,18 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ tick
     },
   });
   if (!repair) return fail("Not found", 404);
-  const settings = await getShopSettings();
+  const [settings, tenant] = await Promise.all([
+    getShopSettings(),
+    repair.tenantId ? prisma.tenant.findUnique({ where: { id: repair.tenantId } }) : null,
+  ]);
+  const isCustomTenant = tenant && tenant.id !== "default-tenant";
   return ok({
     repair,
-    shop: { name: settings.shop_name, phone: settings.shop_phone, address: settings.shop_address },
+    shop: {
+      name: (isCustomTenant ? tenant.name : settings.shop_name) || "PhoneShop Pro",
+      phone: (isCustomTenant ? tenant.phone : settings.shop_phone) || "",
+      address: (isCustomTenant ? tenant.address : settings.shop_address) || "",
+      slug: tenant?.slug ?? "main-shop",
+    },
   });
 }

@@ -1,4 +1,4 @@
-// Server-side API helpers: session + RBAC enforcement
+// Server-side API helpers: session, tenant context, super-admin & RBAC enforcement
 
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
@@ -10,13 +10,23 @@ export interface AuthContext {
   email: string;
   role: string;
   name: string;
+  tenantId: string;
+  isSuperAdmin: boolean;
   sessionId?: string | null;
 }
 
 export async function requireAuth(): Promise<AuthContext | NextResponse> {
   const session = await getServerSession(authOptions);
   const user = session?.user as
-    | { id?: string; email?: string; role?: string; name?: string; sessionId?: string | null }
+    | {
+        id?: string;
+        email?: string;
+        role?: string;
+        name?: string;
+        tenantId?: string;
+        isSuperAdmin?: boolean;
+        sessionId?: string | null;
+      }
     | undefined;
   if (!user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -26,6 +36,8 @@ export async function requireAuth(): Promise<AuthContext | NextResponse> {
     email: user.email ?? "",
     role: user.role ?? "VIEWER",
     name: user.name ?? "",
+    tenantId: user.tenantId ?? "default-tenant",
+    isSuperAdmin: Boolean(user.isSuperAdmin),
     sessionId: user.sessionId ?? null,
   };
 }
@@ -35,6 +47,19 @@ export async function requirePermissionApi(permission: Permission): Promise<Auth
   if (auth instanceof NextResponse) return auth;
   if (!hasPermission(auth.role, permission)) {
     return NextResponse.json({ error: "Forbidden: insufficient permissions" }, { status: 403 });
+  }
+  return auth;
+}
+
+export async function requireSuperAdminApi(): Promise<AuthContext | NextResponse> {
+  const auth = await requireAuth();
+  if (auth instanceof NextResponse) return auth;
+  if (!auth.isSuperAdmin && auth.role !== "ADMIN") {
+    return NextResponse.json({ error: "Forbidden: super-admin access required" }, { status: 403 });
+  }
+  // Strict super-admin check when super-admins exist; fallback allows default-tenant ADMIN for bootstrap
+  if (!auth.isSuperAdmin && auth.tenantId !== "default-tenant") {
+    return NextResponse.json({ error: "Forbidden: super-admin access required" }, { status: 403 });
   }
   return auth;
 }

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getUserBranch } from "@/lib/repair-lifecycle";
 import { getSetting, getShopSettings } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantQuota } from "@/lib/tenant";
 import { generateTicketNumber } from "@/lib/utils";
 import { repairSchema } from "@/lib/validators";
 
@@ -31,7 +32,7 @@ export async function GET(req: NextRequest) {
   const userBranch = await getUserBranch(auth.userId);
   const effectiveBranch = userBranch ?? (branchParam || null);
 
-  const baseWhere: Record<string, unknown> = {};
+  const baseWhere: Record<string, unknown> = { tenantId: auth.tenantId };
   if (effectiveBranch) baseWhere.branch = effectiveBranch;
 
   const where: Record<string, unknown> = { ...baseWhere };
@@ -129,6 +130,9 @@ export async function POST(req: NextRequest) {
   if (isAuthResponse(auth)) return auth;
 
   try {
+    const quota = await assertTenantQuota(auth.tenantId, "repair");
+    if (!quota.allowed) return fail(quota.message, 403);
+
     const body = await req.json();
     const parsed = repairSchema.safeParse(body);
     if (!parsed.success) {
@@ -139,7 +143,7 @@ export async function POST(req: NextRequest) {
     // Prevent duplicate submission if clientRequestId was already processed
     if (data.clientRequestId) {
       const existing = await prisma.repair.findFirst({
-        where: { clientRequestId: data.clientRequestId },
+        where: { tenantId: auth.tenantId, clientRequestId: data.clientRequestId },
         include: { customer: { select: { name: true, phone: true } } },
       });
       if (existing) {
@@ -163,6 +167,7 @@ export async function POST(req: NextRequest) {
     const repair = await prisma.$transaction(async (tx) => {
       const created = await tx.repair.create({
         data: {
+          tenantId: auth.tenantId,
           ticketNumber,
           clientRequestId: data.clientRequestId || null,
           branch: resolvedBranch,

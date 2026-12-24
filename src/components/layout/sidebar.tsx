@@ -3,6 +3,8 @@
 import {
   BarChart3,
   Building2,
+  CreditCard,
+  Crown,
   FileText,
   LayoutDashboard,
   LogOut,
@@ -37,6 +39,7 @@ const NAV_ITEMS: { href: string; icon: typeof LayoutDashboard; labelKey: string;
   { href: "/expenses", icon: Wallet, labelKey: "nav.expenses", permission: "expenses.view" },
   { href: "/reports", icon: BarChart3, labelKey: "nav.reports", permission: "reports.view" },
   { href: "/users", icon: Users, labelKey: "nav.users", permission: "users.manage" },
+  { href: "/billing", icon: CreditCard, labelKey: "nav.billing", permission: "settings.manage" },
   { href: "/settings", icon: Settings, labelKey: "nav.settings", permission: "settings.manage" },
 ];
 
@@ -45,9 +48,13 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const { shopName } = useShopSettings();
   const pathname = usePathname();
   const { data: session } = useSession();
-  const role = (session?.user as { role?: string } | undefined)?.role ?? "VIEWER";
+  const sessionUser = session?.user as { role?: string; tenantId?: string; isSuperAdmin?: boolean } | undefined;
+  const role = sessionUser?.role ?? "VIEWER";
+  const canSuperAdmin =
+    Boolean(sessionUser?.isSuperAdmin) ||
+    (role === "ADMIN" && (!sessionUser?.tenantId || sessionUser.tenantId === "default-tenant"));
 
-  // Settings visible to everyone (profile prefs), users only for admins
+  // Settings visible to everyone (profile prefs), users/billing only for admins
   const items = NAV_ITEMS.filter(
     (item) => item.href === "/settings" || hasPermission(role, item.permission)
   );
@@ -97,6 +104,21 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               </Link>
             );
           })}
+          {canSuperAdmin && (
+            <Link
+              href="/admin"
+              onClick={onClose}
+              className={cn(
+                "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                pathname === "/admin" || pathname.startsWith("/admin/")
+                  ? "bg-primary text-primary-foreground shadow"
+                  : "text-amber-600 hover:bg-amber-500/10"
+              )}
+            >
+              <Crown className="size-4 shrink-0" />
+              {t("nav.saasAdmin")}
+            </Link>
+          )}
           <Link
             href="/tracking"
             onClick={onClose}

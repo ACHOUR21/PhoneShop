@@ -304,8 +304,32 @@ function migrate(db: DatabaseSync) {
       claimCheckResult TEXT, claimDecisionReason TEXT,
       inspectedById TEXT REFERENCES User(id), inspectedAt TEXT, createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS Tenant (
+      id TEXT PRIMARY KEY, slug TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+      phone TEXT, email TEXT, address TEXT, city TEXT, taxId TEXT, logoUrl TEXT,
+      currency TEXT NOT NULL DEFAULT 'DZD', defaultLanguage TEXT NOT NULL DEFAULT 'ar',
+      planCode TEXT NOT NULL DEFAULT 'STARTER', subscriptionStatus TEXT NOT NULL DEFAULT 'TRIAL',
+      trialEndsAt TEXT, currentPeriodEnd TEXT, active INTEGER NOT NULL DEFAULT 1,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS Branch (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant' REFERENCES Tenant(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, code TEXT NOT NULL, phone TEXT, address TEXT, city TEXT,
+      isDefault INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS SubscriptionInvoice (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL REFERENCES Tenant(id) ON DELETE CASCADE,
+      invoiceNumber TEXT UNIQUE NOT NULL, planCode TEXT NOT NULL,
+      billingCycle TEXT NOT NULL DEFAULT 'MONTHLY', amount REAL NOT NULL DEFAULT 0,
+      currency TEXT NOT NULL DEFAULT 'DZD', paymentMethod TEXT NOT NULL DEFAULT 'chargily',
+      status TEXT NOT NULL DEFAULT 'PENDING', proofReference TEXT, proofNote TEXT,
+      reviewedById TEXT, paidAt TEXT, periodStart TEXT, periodEnd TEXT, createdAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
+    CREATE INDEX IF NOT EXISTS idx_branch_tenant ON Branch(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_sub_inv_tenant ON SubscriptionInvoice(tenantId);
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
     CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
@@ -326,10 +350,14 @@ function migrate(db: DatabaseSync) {
   `);
 
   // Idempotent upgrades for existing SQLite databases created with older versions
+  ensureColumn(db, "User", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "User", "isSuperAdmin", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "User", "twoFactorRecoveryCodes", "TEXT");
   ensureColumn(db, "User", "commissionRate", "REAL NOT NULL DEFAULT 0");
   ensureColumn(db, "User", "branch", "TEXT");
+  ensureColumn(db, "Customer", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "Customer", "secondaryPhone", "TEXT");
+  ensureColumn(db, "Repair", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "Repair", "clientRequestId", "TEXT");
   ensureColumn(db, "Repair", "branch", "TEXT NOT NULL DEFAULT 'Main'");
   ensureColumn(db, "Repair", "createdById", "TEXT REFERENCES User(id)");
@@ -367,10 +395,37 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "RepairPart", "issuedAt", "TEXT");
   ensureColumn(db, "RepairPart", "issuedById", "TEXT");
   ensureColumn(db, "RepairPart", "returnedAt", "TEXT");
-  ensureColumn(db, "PurchaseOrder", "supplierId", "TEXT REFERENCES Supplier(id)");
+  ensureColumn(db, "Product", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "Sale", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "Sale", "refundReason", "TEXT");
   ensureColumn(db, "Sale", "refundedAt", "TEXT");
   ensureColumn(db, "Sale", "shiftId", "TEXT REFERENCES CashShift(id)");
+  ensureColumn(db, "Supplier", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "PurchaseOrder", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "PurchaseOrder", "supplierId", "TEXT REFERENCES Supplier(id)");
+  ensureColumn(db, "Expense", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "CashShift", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "Notification", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "AuditLog", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "TradeIn", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "RepairService", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+
+  // Ensure default tenant & default branch exist so legacy single-tenant data remains 100% intact
+  const nowIso = new Date().toISOString();
+  const hasDefaultTenant = db.prepare(`SELECT id FROM "Tenant" WHERE id = 'default-tenant'`).get();
+  if (!hasDefaultTenant) {
+    db.prepare(
+      `INSERT INTO "Tenant" (id, slug, name, currency, defaultLanguage, planCode, subscriptionStatus, active, createdAt, updatedAt)
+       VALUES ('default-tenant', 'main-shop', 'PhoneShop Pro', 'DZD', 'ar', 'PRO', 'ACTIVE', 1, ?, ?)`
+    ).run(nowIso, nowIso);
+  }
+  const hasDefaultBranch = db.prepare(`SELECT id FROM "Branch" WHERE tenantId = 'default-tenant' LIMIT 1`).get();
+  if (!hasDefaultBranch) {
+    db.prepare(
+      `INSERT INTO "Branch" (id, tenantId, name, code, isDefault, active, createdAt, updatedAt)
+       VALUES ('default-branch', 'default-tenant', 'Main', 'MAIN', 1, 1, ?, ?)`
+    ).run(nowIso, nowIso);
+  }
 }
 
 // ---------- model metadata ----------
@@ -390,12 +445,43 @@ interface ModelDef {
 }
 
 const MODELS: Record<string, ModelDef> = {
+  tenant: {
+    table: "Tenant",
+    pk: "id",
+    dates: ["trialEndsAt", "currentPeriodEnd", "createdAt", "updatedAt"],
+    bools: ["active"],
+    relations: {
+      users: { model: "user", fk: "tenantId", many: true },
+      branches: { model: "branch", fk: "tenantId", many: true },
+      invoices: { model: "subscriptionInvoice", fk: "tenantId", many: true },
+    },
+  },
+  branch: {
+    table: "Branch",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: ["isDefault", "active"],
+    relations: {
+      tenant: { model: "tenant", fk: "tenantId", many: false },
+    },
+  },
+  subscriptionInvoice: {
+    table: "SubscriptionInvoice",
+    pk: "id",
+    dates: ["paidAt", "periodStart", "periodEnd", "createdAt"],
+    bools: [],
+    relations: {
+      tenant: { model: "tenant", fk: "tenantId", many: false },
+    },
+  },
   user: {
     table: "User",
     pk: "id",
     dates: ["createdAt", "updatedAt"],
-    bools: ["active", "twoFactorEnabled"],
-    relations: {},
+    bools: ["active", "twoFactorEnabled", "isSuperAdmin"],
+    relations: {
+      tenant: { model: "tenant", fk: "tenantId", many: false },
+    },
   },
   session: {
     table: "Session",
@@ -1153,6 +1239,9 @@ function delegate(model: string) {
 let txDepth = 0;
 
 export const prisma = {
+  tenant: delegate("tenant"),
+  branch: delegate("branch"),
+  subscriptionInvoice: delegate("subscriptionInvoice"),
   user: delegate("user"),
   session: delegate("session"),
   passwordResetToken: delegate("passwordResetToken"),

@@ -49,6 +49,7 @@ function TrackingContent() {
   const { t } = useTranslation();
   const searchParams = useSearchParams();
   const initialTicket = searchParams.get("ticket") ?? "";
+  const shopSlug = searchParams.get("shop") ?? "";
 
   const [ticket, setTicket] = useState(initialTicket);
   const [loading, setLoading] = useState(false);
@@ -57,6 +58,21 @@ function TrackingContent() {
   const [result, setResult] = useState<TrackResult | null>(null);
   const [shop, setShop] = useState<{ name?: string; phone?: string; address?: string } | null>(null);
   const [notFound, setNotFound] = useState(false);
+
+  // White-label shop branding lookup when opened via /tracking?shop=<slug>
+  useEffect(() => {
+    if (!shopSlug) return;
+    let active = true;
+    fetch(`/api/tracking/shop/${encodeURIComponent(shopSlug)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.shop) setShop(d.shop);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [shopSlug]);
 
   const lookup = useCallback(async (code: string) => {
     const trimmed = code.trim();

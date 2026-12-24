@@ -159,3 +159,13 @@ Work Log:
 - Branch-Safe CSV Exports: Scoped /api/export/repairs by user branch and enriched CSV exports with branch, color, laborCost, extraServicesCost, discount, tax, quoteStatus, warrantyDays, isWarrantyRepair, and customer secondaryPhone.
 - Notifications Center UI: Added interactive filter bar (All, Unread, Warnings & Delays, Success) with live counters and semantic alert icons in /notifications plus trilingual keys across ar/en/fr.
 - Verification: Added Cash Shift RepairPayment reconciliation assertion in src/__tests__/repair-lifecycle.test.ts; verified 116/116 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build passing with 0 errors.
+---
+Task ID: v1.0-saas-phases-1-3
+Agent: Antigravity
+Task: SaaS Transformation Phases 1-3 (Multi-Tenancy & Branches, Subscriptions & Chargily/BaridiMob/CCP Billing, Self-Serve Onboarding & Super-Admin Console)
+
+Work Log:
+- Phase 1 (Multi-Tenancy & Branches): Added Tenant, Branch, and SubscriptionInvoice models to prisma/schema.prisma and idempotent migrations + default-tenant/default-branch bootstrap in src/lib/prisma.ts; added tenantId & isSuperAdmin to NextAuth JWT/Session and AuthContext; created src/lib/tenant.ts (ownership, read-only grace period, quota enforcement), /api/tenant, /api/branches, /api/branches/[id], and public white-label tracking /api/tracking/shop/[slug] + /tracking?shop=<slug>; enforced tenantId scoping across repairs, customers, and users.
+- Phase 2 (Plans, Quotas & Billing): Created browser-safe src/lib/saas-plans.ts (STARTER / PRO / BUSINESS DZD pricing & quotas), /api/billing (Chargily Pay v2 Checkout + BaridiMob/CCP transfer proof submission), HMAC-SHA256 verified /api/billing/webhook/chargily, and /billing UI (quotas, branches CRUD, plan upgrade cards, invoice ledger).
+- Phase 3 (Onboarding & Super-Admin): Built public atomic 3-step /onboarding wizard + POST /api/onboarding (14-day free trial) and Super-Admin SaaS Control Console /admin + /api/admin/tenants + /api/admin/invoices/[id] (MRR KPIs, 1-click BaridiMob/CCP approval, tenant plan/extension/suspend management); updated Sidebar and proxy middleware.
+- Verification: Added 41 trilingual ar/en/fr keys and src/__tests__/saas-platform.test.ts; verified 118/118 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build (64 routes) passing with 0 errors.

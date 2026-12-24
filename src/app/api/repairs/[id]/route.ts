@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { assertBranchAccess, calculateRepairPricing } from "@/lib/repair-lifecycle";
 import { getShopSettings } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("repairs.view");
@@ -38,14 +39,16 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       warranties: { include: { inspectedBy: { select: { id: true, name: true } } }, orderBy: { createdAt: "desc" } },
     },
   });
-  if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+  if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+    return fail("ملف الإصلاح غير موجود", 404);
+  }
 
   if (!(await assertBranchAccess(auth, repair.branch))) {
     return fail("غير مصرح لك بالوصول إلى طلبات هذا الفرع", 403);
   }
 
   const customerHistory = await prisma.repair.findMany({
-    where: { customerId: repair.customerId, id: { not: repair.id } },
+    where: { tenantId: auth.tenantId, customerId: repair.customerId, id: { not: repair.id } },
     select: { id: true, ticketNumber: true, brand: true, model: true, issue: true, status: true, createdAt: true },
     orderBy: { createdAt: "desc" },
     take: 10,

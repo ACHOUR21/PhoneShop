@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requireAuth, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { assertTenantQuota } from "@/lib/tenant";
 
 // GET ?basic=1 → any authenticated user gets id/name/role (for assignment dropdowns)
 // GET (full) / POST → users.manage only
@@ -11,7 +12,7 @@ export async function GET(req: NextRequest) {
     const auth = await requireAuth();
     if (isAuthResponse(auth)) return auth;
     const users = await prisma.user.findMany({
-      where: { active: true },
+      where: { tenantId: auth.tenantId, active: true },
       select: { id: true, name: true, role: true, branch: true },
       orderBy: { name: "asc" },
     });
@@ -21,6 +22,7 @@ export async function GET(req: NextRequest) {
   const auth = await requirePermissionApi("users.manage");
   if (isAuthResponse(auth)) return auth;
   const users = await prisma.user.findMany({
+    where: { tenantId: auth.tenantId },
     select: { id: true, name: true, email: true, role: true, branch: true, active: true, twoFactorEnabled: true, commissionRate: true, createdAt: true },
     orderBy: { createdAt: "asc" },
   });
@@ -32,6 +34,9 @@ export async function POST(req: NextRequest) {
   if (isAuthResponse(auth)) return auth;
 
   try {
+    const quota = await assertTenantQuota(auth.tenantId, "user");
+    if (!quota.allowed) return fail(quota.message, 403);
+
     const body = await req.json();
     const { name, email, password, role, branch, commissionRate } = body;
     if (!name || !email || !password) return fail("Name, email and password are required", 422);
@@ -41,6 +46,7 @@ export async function POST(req: NextRequest) {
     const branchVal = typeof branch === "string" && branch.trim() ? branch.trim().slice(0, 60) : null;
     const user = await prisma.user.create({
       data: {
+        tenantId: auth.tenantId,
         name: String(name),
         email: String(email).toLowerCase(),
         password: await bcrypt.hash(String(password), 10),

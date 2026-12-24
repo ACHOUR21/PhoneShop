@@ -12,8 +12,75 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Tenant {
+  id                 String    @id @default(cuid())
+  slug               String    @unique
+  name               String
+  phone              String?
+  email              String?
+  address            String?
+  city               String?
+  taxId              String?   // RC / NIF / NIS / AI
+  logoUrl            String?
+  currency           String    @default("DZD")
+  defaultLanguage    String    @default("ar")
+  planCode           String    @default("STARTER") // STARTER | PRO | BUSINESS
+  subscriptionStatus String    @default("TRIAL")   // TRIAL | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED
+  trialEndsAt        DateTime?
+  currentPeriodEnd   DateTime?
+  active             Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  users              User[]
+  branches           Branch[]
+  invoices           SubscriptionInvoice[]
+}
+
+model Branch {
+  id        String   @id @default(cuid())
+  tenantId  String   @default("default-tenant")
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name      String
+  code      String
+  phone     String?
+  address   String?
+  city      String?
+  isDefault Boolean  @default(false)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+model SubscriptionInvoice {
+  id             String    @id @default(cuid())
+  tenantId       String
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invoiceNumber  String    @unique
+  planCode       String
+  billingCycle   String    @default("MONTHLY") // MONTHLY | YEARLY
+  amount         Float     @default(0)
+  currency       String    @default("DZD")
+  paymentMethod  String    @default("chargily") // chargily | baridimob | ccp | stripe | manual
+  status         String    @default("PENDING")  // PENDING | PAID | REJECTED | CANCELLED
+  proofReference String?
+  proofNote      String?
+  reviewedById   String?
+  paidAt         DateTime?
+  periodStart    DateTime?
+  periodEnd      DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([tenantId])
+}
+
 model User {
   id                     String    @id @default(cuid())
+  tenantId               String    @default("default-tenant")
+  tenant                 Tenant?   @relation(fields: [tenantId], references: [id])
+  isSuperAdmin           Boolean   @default(false)
   name                   String
   email                  String    @unique
   password               String
@@ -77,6 +144,7 @@ model PasswordResetToken {
 
 model Customer {
   id             String   @id @default(cuid())
+  tenantId       String   @default("default-tenant")
   name           String
   phone          String   @unique
   secondaryPhone String?
@@ -89,10 +157,13 @@ model Customer {
 
   repairs   Repair[]
   sales     Sale[]
+
+  @@index([tenantId])
 }
 
 model Repair {
   id                String    @id @default(cuid())
+  tenantId          String    @default("default-tenant")
   ticketNumber      String    @unique
   clientRequestId   String?   @unique
   branch            String    @default("Main")
