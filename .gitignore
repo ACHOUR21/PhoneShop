@@ -59,3 +59,4 @@ server.log
 *.db-wal
 *.db-shm
 prisma/dev.db*
+/uploads

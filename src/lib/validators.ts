@@ -42,6 +42,7 @@ export const loginSchema = z.object({
 export const customerSchema = z.object({
   name: z.string().min(2).max(100),
   phone: phoneSchema,
+  secondaryPhone: z.string().max(25).optional().or(z.literal("")),
   email: z.string().email().optional().or(z.literal("")),
   address: z.string().max(255).optional(),
   city: z.string().max(100).optional(),
@@ -49,33 +50,119 @@ export const customerSchema = z.object({
 });
 
 export const repairSchema = z.object({
+  clientRequestId: z.string().max(100).optional().nullable(),
+  branch: z.string().max(100).default("Main"),
   customerId: z.string().min(1, "Customer required"),
   deviceType: z.enum(DEVICE_TYPES as unknown as [string, ...string[]]).default("phone"),
   brand: z.string().max(100).default(""),
   model: z.string().max(100).default(""),
-  serial: z.string().max(100).optional(),
-  passcode: z.string().max(100).optional(),
-  accessories: z.string().max(500).optional(),
-  conditionNotes: z.string().max(1000).optional(),
+  color: z.string().max(60).optional().nullable(),
+  serial: z.string().max(100).optional().nullable(),
+  batteryLevel: z.coerce.number().int().min(0).max(100).optional().nullable(),
+  passcode: z.string().max(100).optional().nullable(),
+  unlockConsent: z.boolean().default(false),
+  unlockConsentNote: z.string().max(500).optional().nullable(),
+  accessories: z.string().max(500).optional().nullable(),
+  deviceCondition: z.string().max(4000).optional().nullable(),
+  conditionNotes: z.string().max(1000).optional().nullable(),
   issue: z.string().min(3, "Describe the issue").max(2000),
-  diagnosis: z.string().max(2000).optional(),
+  diagnosis: z.string().max(2000).optional().nullable(),
   status: z.enum(REPAIR_STATUSES as unknown as [string, ...string[]]).default("RECEIVED"),
   priority: z.enum(REPAIR_PRIORITIES as unknown as [string, ...string[]]).default("MEDIUM"),
   assignedToId: z.string().optional().nullable(),
   estimatedCost: z.coerce.number().min(0).default(0),
+  laborCost: z.coerce.number().min(0).default(0),
+  extraServicesCost: z.coerce.number().min(0).default(0),
+  discount: z.coerce.number().min(0).default(0),
+  tax: z.coerce.number().min(0).default(0),
   finalCost: z.coerce.number().min(0).default(0),
   deposit: z.coerce.number().min(0).default(0),
   warrantyDays: z.coerce.number().int().min(0).max(3650).default(0),
+  requiresApproval: z.boolean().default(true),
   dueDate: z.string().optional().nullable(),
-  notes: z.string().max(2000).optional(),
+  notes: z.string().max(2000).optional().nullable(),
 });
 
 export const repairPartSchema = z.object({
   productId: z.string().optional().nullable(),
+  sku: z.string().max(80).optional().nullable(),
   name: z.string().min(1).max(200),
   quantity: z.coerce.number().int().min(1).default(1),
   unitCost: z.coerce.number().min(0).default(0),
   unitPrice: z.coerce.number().min(0).default(0),
+  supplierSource: z.string().max(200).optional().nullable(),
+  batchOrSerial: z.string().max(100).optional().nullable(),
+  issueNow: z.boolean().default(true),
+});
+
+export const repairDiagnosisSchema = z.object({
+  reportedIssue: z.string().min(2).max(2000),
+  observedSymptoms: z.string().max(2000).optional().nullable(),
+  discoveredFault: z.string().min(2).max(2000),
+  testMeasurements: z.string().max(2000).optional().nullable(),
+  probableCause: z.string().max(1000).optional().nullable(),
+  proposedRepair: z.string().min(2).max(2000),
+  requiredParts: z.string().max(4000).optional().nullable(),
+  partsCostEstimate: z.coerce.number().min(0).default(0),
+  laborCostEstimate: z.coerce.number().min(0).default(0),
+  estimatedMinutes: z.coerce.number().int().min(0).max(100000).default(60),
+  notes: z.string().max(2000).optional().nullable(),
+});
+
+export const repairQuoteSchema = z.object({
+  faultSummary: z.string().min(2).max(2000),
+  proposedWork: z.string().min(2).max(2000),
+  items: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        quantity: z.coerce.number().int().min(1),
+        unitPrice: z.coerce.number().min(0),
+      })
+    )
+    .optional()
+    .default([]),
+  partsTotal: z.coerce.number().min(0).default(0),
+  laborCost: z.coerce.number().min(0).default(0),
+  extraServices: z.coerce.number().min(0).default(0),
+  discount: z.coerce.number().min(0).default(0),
+  taxRate: z.coerce.number().min(0).max(100).optional(),
+  validDays: z.coerce.number().int().min(1).max(365).default(7),
+  sendForApproval: z.boolean().default(true),
+});
+
+export const repairTaskSchema = z.object({
+  title: z.string().min(2).max(300),
+  type: z.enum(["STEP", "PAUSE", "BLOCKER", "EXTRA_FAULT"]).default("STEP"),
+  status: z.enum(["PENDING", "IN_PROGRESS", "PAUSED", "DONE", "REJECTED"]).default("IN_PROGRESS"),
+  technicianId: z.string().optional().nullable(),
+  durationMinutes: z.coerce.number().int().min(0).max(100000).default(0),
+  notes: z.string().max(2000).optional().nullable(),
+  requiresApproval: z.boolean().default(false),
+});
+
+export const repairQualityCheckBatchSchema = z.object({
+  checks: z
+    .array(
+      z.object({
+        itemKey: z.string().min(1).max(80),
+        label: z.string().min(1).max(200),
+        isCore: z.boolean().default(true),
+        result: z.enum(["PASS", "FAIL", "NA"]),
+        notes: z.string().max(500).optional().nullable(),
+      })
+    )
+    .min(1),
+  overrideReason: z.string().max(500).optional().nullable(),
+});
+
+export const repairDeliverySchema = z.object({
+  receivedByName: z.string().min(2, "Receiver name required").max(150),
+  warrantyDays: z.coerce.number().int().min(0).max(3650).default(30),
+  warrantyTerms: z.string().max(2000).optional().nullable(),
+  notifyMethod: z.string().max(60).optional().nullable(),
+  notes: z.string().max(1000).optional().nullable(),
+  allowUnpaidOverride: z.boolean().default(false),
 });
 
 export const repairPaymentSchema = z.object({
@@ -87,6 +174,7 @@ export const repairPaymentSchema = z.object({
 export const repairStatusSchema = z.object({
   status: z.string().min(1),
   note: z.string().max(1000).optional(),
+  overrideReason: z.string().max(500).optional(),
 });
 
 export function validateStatusTransition(from: string, to: string): { ok: boolean; error?: string } {

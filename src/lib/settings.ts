@@ -17,6 +17,8 @@ export interface ShopSettings {
   warranty_terms: string;
   receipt_footer: string;
   allow_public_registration: string;
+  default_branch: string;
+  allow_credit_delivery: string;
 }
 
 export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
@@ -27,11 +29,13 @@ export const DEFAULT_SHOP_SETTINGS: ShopSettings = {
   shop_tax_id: "",
   currency: process.env.NEXT_PUBLIC_CURRENCY || "DZD",
   default_tax_rate: "0",
-  ticket_prefix: "R",
+  ticket_prefix: "REP",
   invoice_prefix: "INV",
   warranty_terms: "الضمان يغطي العطل المصلّح فقط لمدة الضمان المحددة ولا يشمل الكسر أو السوائل.",
   receipt_footer: "شكراً لتعاملكم معنا — Merci pour votre confiance",
   allow_public_registration: "false",
+  default_branch: "Main",
+  allow_credit_delivery: "false",
 };
 
 export const SETTING_KEYS = Object.keys(DEFAULT_SHOP_SETTINGS) as (keyof ShopSettings)[];

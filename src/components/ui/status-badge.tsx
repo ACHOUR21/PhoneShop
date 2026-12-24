@@ -7,10 +7,17 @@ import { normalizeStatus } from "@/lib/constants";
 const STATUS_VARIANT: Record<string, "default" | "secondary" | "destructive" | "outline" | "success" | "warning" | "info" | "purple"> = {
   RECEIVED: "info",
   DIAGNOSED: "purple",
+  WAITING_APPROVAL: "warning",
+  APPROVED: "info",
+  REJECTED: "destructive",
   IN_REPAIR: "warning",
   WAITING_PARTS: "secondary",
+  PAUSED: "outline",
+  TESTING: "purple",
+  RE_REPAIR: "destructive",
   READY: "success",
   DELIVERED: "default",
+  UNREPAIRABLE: "destructive",
   CANCELLED: "destructive",
 };
 

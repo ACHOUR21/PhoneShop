@@ -25,23 +25,33 @@ model User {
   twoFactorSecret        String?
   twoFactorRecoveryCodes String?   // JSON array of hashed recovery codes
   commissionRate         Float     @default(0) // Technician commission percentage (0-100)
+  branch                 String?   // Optional branch assignment; null = all branches
   language               String    @default("ar")
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
 
-  assignedRepairs   Repair[]              @relation("AssignedRepairs")
-  sales             Sale[]                @relation("CashierSales")
-  expenses          Expense[]             @relation("CreatedExpenses")
-  sessions          Session[]
-  resetTokens       PasswordResetToken[]
-  notifications     Notification[]
-  notificationReads NotificationRead[]
-  statusChanges     RepairStatusHistory[] @relation("ChangedBy")
-  stockMovements    StockMovement[]
-  cashShifts        CashShift[]
-  auditLogs         AuditLog[]
-  tradeIns          TradeIn[]
-  supplierPayments  SupplierPayment[]
+  assignedRepairs       Repair[]              @relation("AssignedRepairs")
+  createdRepairs        Repair[]              @relation("CreatedRepairs")
+  deliveredRepairs      Repair[]              @relation("DeliveredRepairs")
+  repairDiagnoses       RepairDiagnosis[]     @relation("DiagnosisTechnician")
+  repairQuotesCreated   RepairQuote[]         @relation("QuoteCreator")
+  repairQuotesDecided   RepairQuote[]         @relation("QuoteDecider")
+  repairTasks           RepairTask[]          @relation("TaskTechnician")
+  repairQualityChecks   RepairQualityCheck[]  @relation("QualityChecker")
+  repairPayments        RepairPayment[]       @relation("PaymentReceiver")
+  repairWarranties      RepairWarranty[]      @relation("WarrantyInspector")
+  sales                 Sale[]                @relation("CashierSales")
+  expenses              Expense[]             @relation("CreatedExpenses")
+  sessions              Session[]
+  resetTokens           PasswordResetToken[]
+  notifications         Notification[]
+  notificationReads     NotificationRead[]
+  statusChanges         RepairStatusHistory[] @relation("ChangedBy")
+  stockMovements        StockMovement[]
+  cashShifts            CashShift[]
+  auditLogs             AuditLog[]
+  tradeIns              TradeIn[]
+  supplierPayments      SupplierPayment[]
 }
 
 model Session {
@@ -66,80 +76,230 @@ model PasswordResetToken {
 }
 
 model Customer {
-  id        String   @id @default(cuid())
-  name      String
-  phone     String   @unique
-  email     String?
-  address   String?
-  city      String?
-  notes     String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String   @id @default(cuid())
+  name           String
+  phone          String   @unique
+  secondaryPhone String?
+  email          String?
+  address        String?
+  city           String?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 
   repairs   Repair[]
   sales     Sale[]
 }
 
 model Repair {
-  id               String    @id @default(cuid())
-  ticketNumber     String    @unique
-  customerId       String
-  customer         Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
-  deviceType       String    @default("phone") // phone | tablet | laptop | watch | accessory | other
-  brand            String    @default("")
-  model            String    @default("")
-  serial           String?
-  passcode         String?
-  accessories      String?
-  conditionNotes   String?
-  issue            String
-  diagnosis        String?
-  status           String    @default("RECEIVED") // RECEIVED|DIAGNOSED|IN_REPAIR|WAITING_PARTS|READY|DELIVERED|CANCELLED
-  priority         String    @default("MEDIUM")   // LOW|MEDIUM|HIGH|URGENT
-  assignedToId     String?
-  assignedTo       User?     @relation("AssignedRepairs", fields: [assignedToId], references: [id])
-  estimatedCost    Float     @default(0)
-  finalCost        Float     @default(0)
-  deposit          Float     @default(0)
-  paidAmount       Float     @default(0)
-  paymentStatus    String    @default("UNPAID")   // UNPAID | PARTIAL | PAID
-  paymentMethod    String?
-  warrantyDays     Int       @default(0)
-  quoteStatus      String    @default("NONE")     // NONE | PENDING | APPROVED | REJECTED
-  quoteRespondedAt DateTime?
-  dueDate          DateTime?
-  returnedAt       DateTime?
-  notes            String?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  ticketNumber      String    @unique
+  clientRequestId   String?   @unique
+  branch            String    @default("Main")
+  createdById       String?
+  createdBy         User?     @relation("CreatedRepairs", fields: [createdById], references: [id])
+  customerId        String
+  customer          Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  deviceType        String    @default("phone") // phone | tablet | laptop | watch | accessory | other
+  brand             String    @default("")
+  model             String    @default("")
+  color             String?
+  serial            String?
+  batteryLevel      Int?
+  passcode          String?
+  unlockConsent     Boolean   @default(false)
+  unlockConsentNote String?
+  accessories       String?
+  deviceCondition   String?   // JSON: { screen, body, cameras, buttons, ports, scratches }
+  conditionNotes    String?
+  issue             String
+  diagnosis         String?
+  status            String    @default("RECEIVED") // 14-state lifecycle
+  priority          String    @default("MEDIUM")   // LOW|MEDIUM|HIGH|URGENT
+  assignedToId      String?
+  assignedTo        User?     @relation("AssignedRepairs", fields: [assignedToId], references: [id])
+  estimatedCost     Float     @default(0)
+  laborCost         Float     @default(0)
+  extraServicesCost Float     @default(0)
+  discount          Float     @default(0)
+  tax               Float     @default(0)
+  finalCost         Float     @default(0)
+  deposit           Float     @default(0)
+  paidAmount        Float     @default(0)
+  paymentStatus     String    @default("UNPAID")   // UNPAID | PARTIAL | PAID
+  paymentMethod     String?
+  warrantyDays      Int       @default(0)
+  requiresApproval  Boolean   @default(true)
+  quoteStatus       String    @default("NONE")     // NONE | DRAFT | PENDING | APPROVED | REJECTED | CANCELLED | EXPIRED
+  quoteRespondedAt  DateTime?
+  dueDate           DateTime?
+  startedAt         DateTime?
+  readyAt           DateTime?
+  notifiedAt        DateTime?
+  notifyMethod      String?
+  returnedAt        DateTime?
+  deliveredById     String?
+  deliveredBy       User?     @relation("DeliveredRepairs", fields: [deliveredById], references: [id])
+  receivedByName    String?
+  parentRepairId    String?
+  parentRepair      Repair?   @relation("RepairHierarchy", fields: [parentRepairId], references: [id])
+  childRepairs      Repair[]  @relation("RepairHierarchy")
+  isWarrantyRepair  Boolean   @default(false)
+  notes             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  history        RepairStatusHistory[]
-  parts          RepairPart[]
-  photos         RepairPhoto[]
+  history       RepairStatusHistory[]
+  parts         RepairPart[]
+  photos        RepairPhoto[]
+  diagnoses     RepairDiagnosis[]
+  quotes        RepairQuote[]
+  tasks         RepairTask[]
+  qualityChecks RepairQualityCheck[]
+  payments      RepairPayment[]
+  warranties    RepairWarranty[]
 }
 
 model RepairPhoto {
   id        String   @id @default(cuid())
   repairId  String
   repair    Repair   @relation(fields: [repairId], references: [id], onDelete: Cascade)
-  stage     String   @default("INTAKE") // INTAKE | AFTER
+  stage     String   @default("INTAKE") // INTAKE | DIAGNOSIS | WORK | AFTER
   caption   String?
-  dataUrl   String
+  dataUrl   String   // Disk URL (/api/uploads/repairs/...) or legacy data URL
   createdAt DateTime @default(now())
 }
 
 model RepairPart {
-  id        String   @id @default(cuid())
-  repairId  String
-  repair    Repair   @relation(fields: [repairId], references: [id], onDelete: Cascade)
-  productId String?
-  product   Product? @relation(fields: [productId], references: [id])
-  name      String
-  quantity  Int      @default(1)
-  unitCost  Float    @default(0)
-  unitPrice Float    @default(0)
-  total     Float    @default(0)
-  createdAt DateTime @default(now())
+  id             String    @id @default(cuid())
+  repairId       String
+  repair         Repair    @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  productId      String?
+  product        Product?  @relation(fields: [productId], references: [id])
+  sku            String?
+  name           String
+  quantity       Int       @default(1)
+  unitCost       Float     @default(0)
+  unitPrice      Float     @default(0)
+  total          Float     @default(0)
+  supplierSource String?
+  batchOrSerial  String?
+  status         String    @default("ISSUED") // PLANNED | ISSUED | RETURNED
+  issuedAt       DateTime?
+  issuedById     String?
+  returnedAt     DateTime?
+  createdAt      DateTime  @default(now())
+}
+
+model RepairDiagnosis {
+  id                String   @id @default(cuid())
+  repairId          String
+  repair            Repair   @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  technicianId      String?
+  technician        User?    @relation("DiagnosisTechnician", fields: [technicianId], references: [id])
+  reportedIssue     String
+  observedSymptoms  String?
+  discoveredFault   String
+  testMeasurements  String?
+  probableCause     String?
+  proposedRepair    String
+  requiredParts     String?  // JSON array or text
+  partsCostEstimate Float    @default(0)
+  laborCostEstimate Float    @default(0)
+  totalEstimate     Float    @default(0)
+  estimatedMinutes  Int      @default(60)
+  notes             String?
+  createdAt         DateTime @default(now())
+}
+
+model RepairQuote {
+  id            String    @id @default(cuid())
+  repairId      String
+  repair        Repair    @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  version       Int       @default(1)
+  faultSummary  String
+  proposedWork  String
+  items         String?   // JSON array of { name, quantity, unitPrice, total }
+  partsTotal    Float     @default(0)
+  laborCost     Float     @default(0)
+  extraServices Float     @default(0)
+  discount      Float     @default(0)
+  tax           Float     @default(0)
+  total         Float     @default(0)
+  validUntil    DateTime?
+  status        String    @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | REJECTED | CANCELLED | EXPIRED
+  decidedAt     DateTime?
+  decidedById   String?
+  decidedBy     User?     @relation("QuoteDecider", fields: [decidedById], references: [id])
+  decisionNotes String?
+  createdById   String?
+  createdBy     User?     @relation("QuoteCreator", fields: [createdById], references: [id])
+  createdAt     DateTime  @default(now())
+}
+
+model RepairTask {
+  id               String    @id @default(cuid())
+  repairId         String
+  repair           Repair    @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  title            String
+  type             String    @default("STEP") // STEP | PAUSE | BLOCKER | EXTRA_FAULT
+  status           String    @default("PENDING") // PENDING | IN_PROGRESS | PAUSED | DONE | REJECTED
+  technicianId     String?
+  technician       User?     @relation("TaskTechnician", fields: [technicianId], references: [id])
+  durationMinutes  Int       @default(0)
+  notes            String?
+  requiresApproval Boolean   @default(false)
+  approved         Boolean   @default(false)
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime  @default(now())
+}
+
+model RepairQualityCheck {
+  id             String    @id @default(cuid())
+  repairId       String
+  repair         Repair    @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  itemKey        String
+  label          String
+  isCore         Boolean   @default(true)
+  result         String    @default("NA") // PASS | FAIL | NA
+  notes          String?
+  checkedById    String?
+  checkedBy      User?     @relation("QualityChecker", fields: [checkedById], references: [id])
+  checkedAt      DateTime  @default(now())
+  overrideReason String?
+  overriddenById String?
+}
+
+model RepairPayment {
+  id              String   @id @default(cuid())
+  repairId        String
+  repair          Repair   @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  referenceNumber String   @unique
+  amount          Float    @default(0)
+  paymentMethod   String   @default("cash")
+  notes           String?
+  receivedById    String?
+  receivedBy      User?    @relation("PaymentReceiver", fields: [receivedById], references: [id])
+  paidAt          DateTime @default(now())
+  createdAt       DateTime @default(now())
+}
+
+model RepairWarranty {
+  id                  String    @id @default(cuid())
+  repairId            String
+  repair              Repair    @relation(fields: [repairId], references: [id], onDelete: Cascade)
+  warrantyDays        Int       @default(30)
+  startsAt            DateTime  @default(now())
+  endsAt              DateTime
+  terms               String?
+  status              String    @default("ACTIVE") // ACTIVE | EXPIRED | VOIDED | CLAIMED
+  claimCheckResult    String?   // PENDING | APPROVED | REJECTED
+  claimDecisionReason String?
+  inspectedById       String?
+  inspectedBy         User?     @relation("WarrantyInspector", fields: [inspectedById], references: [id])
+  inspectedAt         DateTime?
+  createdAt           DateTime  @default(now())
 }
 
 model RepairStatusHistory {

@@ -48,8 +48,10 @@ export default function SettingsPage() {
     shop_tax_id: "",
     currency: "DZD",
     default_tax_rate: "0",
-    ticket_prefix: "R",
+    ticket_prefix: "REP",
     invoice_prefix: "INV",
+    default_branch: "Main",
+    allow_credit_delivery: "false",
     warranty_terms: "",
     receipt_footer: "",
     allow_public_registration: "false",
@@ -447,6 +449,23 @@ export default function SettingsPage() {
                       <Select
                         value={shopForm.allow_public_registration}
                         onChange={(e) => setShopForm((f) => ({ ...f, allow_public_registration: e.target.value }))}
+                      >
+                        <option value="false">{t("settings.disabled")}</option>
+                        <option value="true">{t("settings.enabled")}</option>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("repairs.branch")}</Label>
+                      <Input
+                        value={shopForm.default_branch}
+                        onChange={(e) => setShopForm((f) => ({ ...f, default_branch: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>{t("delivery.allowUnpaidOverride")}</Label>
+                      <Select
+                        value={shopForm.allow_credit_delivery}
+                        onChange={(e) => setShopForm((f) => ({ ...f, allow_credit_delivery: e.target.value }))}
                       >
                         <option value="false">{t("settings.disabled")}</option>
                         <option value="true">{t("settings.enabled")}</option>

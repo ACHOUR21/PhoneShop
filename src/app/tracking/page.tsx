@@ -39,7 +39,8 @@ interface TrackResult {
 const PROGRESS_STEPS = ["RECEIVED", "DIAGNOSED", "IN_REPAIR", "READY", "DELIVERED"] as const;
 
 function stepIndexFor(status: string): number {
-  if (status === "WAITING_PARTS") return 2;
+  if (status === "WAITING_APPROVAL" || status === "APPROVED") return 1;
+  if (status === "WAITING_PARTS" || status === "PAUSED" || status === "TESTING" || status === "RE_REPAIR") return 2;
   const idx = PROGRESS_STEPS.indexOf(status as (typeof PROGRESS_STEPS)[number]);
   return idx >= 0 ? idx : 0;
 }
@@ -133,7 +134,10 @@ function TrackingContent() {
   const canRespondQuote =
     result &&
     bill > 0 &&
-    (result.status === "DIAGNOSED" || result.quoteStatus === "PENDING") &&
+    (result.status === "DIAGNOSED" ||
+      result.status === "WAITING_APPROVAL" ||
+      result.quoteStatus === "PENDING" ||
+      result.quoteStatus === "PENDING_APPROVAL") &&
     result.quoteStatus !== "APPROVED" &&
     result.quoteStatus !== "REJECTED";
 

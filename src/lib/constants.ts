@@ -14,20 +14,38 @@ export type Role = keyof typeof ROLES;
 
 export const ROLE_LIST: Role[] = ["ADMIN", "MANAGER", "TECHNICIAN", "CASHIER", "VIEWER"];
 
-// Canonical repair statuses
+// Canonical repair statuses (14-state full lifecycle)
 export const REPAIR_STATUSES = [
   "RECEIVED",
   "DIAGNOSED",
+  "WAITING_APPROVAL",
+  "APPROVED",
+  "REJECTED",
   "IN_REPAIR",
   "WAITING_PARTS",
+  "PAUSED",
+  "TESTING",
+  "RE_REPAIR",
   "READY",
   "DELIVERED",
+  "UNREPAIRABLE",
   "CANCELLED",
 ] as const;
 
 export type RepairStatus = (typeof REPAIR_STATUSES)[number];
 
-// Legacy status keys mapped to canonical ones (Phase 1 fix)
+export const QUOTE_STATUSES = [
+  "DRAFT",
+  "PENDING_APPROVAL",
+  "APPROVED",
+  "REJECTED",
+  "CANCELLED",
+  "EXPIRED",
+] as const;
+
+export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
+
+// Legacy status keys mapped to canonical ones
 export const LEGACY_STATUS_MAP: Record<string, RepairStatus> = {
   PENDING: "RECEIVED",
   NEW: "RECEIVED",
@@ -51,14 +69,21 @@ export function normalizeStatus(status: string): RepairStatus {
   return LEGACY_STATUS_MAP[status] ?? "RECEIVED";
 }
 
-// Allowed status transitions (state machine)
+// Allowed status transitions (controlled state machine)
 export const STATUS_TRANSITIONS: Record<RepairStatus, RepairStatus[]> = {
   RECEIVED: ["DIAGNOSED", "CANCELLED"],
-  DIAGNOSED: ["IN_REPAIR", "WAITING_PARTS", "CANCELLED"],
-  IN_REPAIR: ["WAITING_PARTS", "READY", "CANCELLED"],
-  WAITING_PARTS: ["IN_REPAIR", "READY", "CANCELLED"],
-  READY: ["DELIVERED", "IN_REPAIR", "CANCELLED"],
+  DIAGNOSED: ["WAITING_APPROVAL", "APPROVED", "IN_REPAIR", "WAITING_PARTS", "UNREPAIRABLE", "CANCELLED"],
+  WAITING_APPROVAL: ["APPROVED", "REJECTED", "DIAGNOSED", "CANCELLED"],
+  APPROVED: ["IN_REPAIR", "WAITING_PARTS", "CANCELLED"],
+  REJECTED: ["DIAGNOSED", "READY", "CANCELLED"],
+  IN_REPAIR: ["WAITING_PARTS", "PAUSED", "TESTING", "READY", "UNREPAIRABLE", "CANCELLED"],
+  WAITING_PARTS: ["IN_REPAIR", "PAUSED", "READY", "UNREPAIRABLE", "CANCELLED"],
+  PAUSED: ["IN_REPAIR", "WAITING_PARTS", "WAITING_APPROVAL", "CANCELLED"],
+  TESTING: ["READY", "RE_REPAIR", "IN_REPAIR"],
+  RE_REPAIR: ["IN_REPAIR", "WAITING_PARTS", "PAUSED", "TESTING", "UNREPAIRABLE"],
+  READY: ["DELIVERED", "RE_REPAIR", "IN_REPAIR", "CANCELLED"],
   DELIVERED: [],
+  UNREPAIRABLE: ["READY", "DELIVERED", "CANCELLED"],
   CANCELLED: ["RECEIVED"],
 };
 

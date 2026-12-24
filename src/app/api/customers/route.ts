@@ -13,7 +13,14 @@ export async function GET(req: NextRequest) {
   const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 20));
 
   const where = search
-    ? { OR: [{ name: { contains: search } }, { phone: { contains: search } }, { email: { contains: search } }] }
+    ? {
+        OR: [
+          { name: { contains: search } },
+          { phone: { contains: search } },
+          { secondaryPhone: { contains: search } },
+          { email: { contains: search } },
+        ],
+      }
     : {};
 
   const [total, customers] = await Promise.all([
@@ -46,6 +53,7 @@ export async function POST(req: NextRequest) {
       data: {
         name: parsed.data.name,
         phone: parsed.data.phone,
+        secondaryPhone: parsed.data.secondaryPhone || null,
         email: parsed.data.email || null,
         address: parsed.data.address || null,
         city: parsed.data.city || null,

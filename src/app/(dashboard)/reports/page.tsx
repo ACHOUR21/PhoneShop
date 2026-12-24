@@ -48,9 +48,41 @@ export default function ReportsPage() {
     },
   });
 
+  const { data: repairAnalytics } = useQuery({
+    queryKey: ["reports-repairs", from, to],
+    queryFn: async () => {
+      const params = new URLSearchParams({ from, to });
+      const res = await fetch(`/api/reports/repairs?${params}`);
+      if (!res.ok) throw new Error("failed");
+      return res.json();
+    },
+  });
+
   function applyPreset(days: number) {
     setFrom(defaultFrom(days));
     setTo(new Date().toISOString().slice(0, 10));
+  }
+
+  async function downloadRepairAnalyticsCsv() {
+    setLoadingModule("repairs-analytics");
+    try {
+      const params = new URLSearchParams({ from, to, format: "csv" });
+      const res = await fetch(`/api/reports/repairs?${params}`);
+      if (!res.ok) {
+        toast.error(t("common.error"));
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `phoneshop-repair-analytics-${from}_${to}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(t("common.success"));
+    } finally {
+      setLoadingModule(null);
+    }
   }
 
   async function download(module: string) {
@@ -375,6 +407,114 @@ export default function ReportsPage() {
                     ))}
                   </TableBody>
                 </Table>
+              </CardContent>
+            </Card>
+          )}
+          {/* Repair Lifecycle Analytics */}
+          {repairAnalytics?.summary && (
+            <Card>
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+                <CardTitle>{t("reports.repairLifecycleTitle")}</CardTitle>
+                {canExport && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="no-print"
+                    onClick={downloadRepairAnalyticsCsv}
+                    disabled={loadingModule === "repairs-analytics"}
+                  >
+                    <Download className="size-4" />
+                    {loadingModule === "repairs-analytics" ? t("common.loading") : t("reports.exportRepairAnalytics")}
+                  </Button>
+                )}
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
+                  <div className="rounded-lg border p-3">
+                    <p className="text-muted-foreground">{t("reports.repairs")}</p>
+                    <p className="mt-1 text-lg font-bold">{repairAnalytics.summary.totalCount}</p>
+                    <p className="text-muted-foreground">
+                      {t("repairs.overdue")}: {repairAnalytics.summary.overdueCount} ·{" "}
+                      {repairAnalytics.summary.avgTurnaroundHours !== null ? `${repairAnalytics.summary.avgTurnaroundHours}h` : "—"}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-3">
+                    <p className="text-muted-foreground">{t("pricing.shopPartsCost")} / {t("pricing.laborCost")}</p>
+                    <p className="mt-1 text-sm font-bold">
+                      {formatCurrency(repairAnalytics.summary.totalPartsCost)} / {formatCurrency(repairAnalytics.summary.totalLaborCost)}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-3">
+                    <p className="text-muted-foreground">{t("pricing.estimatedProfit")}</p>
+                    <p className="mt-1 text-lg font-bold text-emerald-600">
+                      {formatCurrency(repairAnalytics.summary.totalEstimatedProfit)} ({repairAnalytics.summary.profitMarginPct}%)
+                    </p>
+                  </div>
+                  <div className="rounded-lg border p-3">
+                    <p className="text-muted-foreground">{t("reports.warrantyReRepairs")}</p>
+                    <p className="mt-1 text-lg font-bold text-amber-600">
+                      {repairAnalytics.summary.warrantyRepairsCount} / {repairAnalytics.summary.reRepairsCount} ({repairAnalytics.summary.reRepairRatePct}%)
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 lg:grid-cols-2">
+                  {/* Top Recurring Faults */}
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-semibold">{t("reports.topFaults")}</h3>
+                    {(repairAnalytics.topFaults ?? []).length === 0 ? (
+                      <p className="text-xs text-muted-foreground">{t("common.noData")}</p>
+                    ) : (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>{t("repairs.device")}</TableHead>
+                            <TableHead>{t("repairs.issue")}</TableHead>
+                            <TableHead className="text-end">{t("common.count")}</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {(repairAnalytics.topFaults as { brand: string; model: string; issue: string; count: number }[]).map((f, idx) => (
+                            <TableRow key={idx}>
+                              <TableCell className="text-xs font-medium">{f.brand} {f.model}</TableCell>
+                              <TableCell className="text-xs">{f.issue}</TableCell>
+                              <TableCell className="text-end text-xs font-bold">{f.count}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    )}
+                  </div>
+
+                  {/* Technician Performance */}
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-semibold">{t("reports.technicianMetrics")}</h3>
+                    {(repairAnalytics.technicians ?? []).length === 0 ? (
+                      <p className="text-xs text-muted-foreground">{t("common.noData")}</p>
+                    ) : (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>{t("repairs.assigned")}</TableHead>
+                            <TableHead>{t("common.count")}</TableHead>
+                            <TableHead>{t("pricing.estimatedProfit")}</TableHead>
+                            <TableHead>{t("reports.reRepairsShort")}</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {(repairAnalytics.technicians as { name: string; total: number; delivered: number; reRepairs: number; profit: number; avgHours: number | null }[]).map((tech) => (
+                            <TableRow key={tech.name}>
+                              <TableCell className="text-xs font-medium">{tech.name}</TableCell>
+                              <TableCell className="text-xs">{tech.delivered}/{tech.total}</TableCell>
+                              <TableCell className="text-xs font-semibold text-emerald-600">{formatCurrency(tech.profit)}</TableCell>
+                              <TableCell className="text-xs">{tech.reRepairs}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    )}
+                  </div>
+                </div>
               </CardContent>
             </Card>
           )}

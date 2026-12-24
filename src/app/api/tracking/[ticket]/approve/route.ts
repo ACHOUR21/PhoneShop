@@ -25,12 +25,35 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tic
     if (repair.quoteStatus === "APPROVED" || repair.quoteStatus === "REJECTED") {
       return fail("Quote decision has already been recorded", 400);
     }
-    if (repair.status !== "DIAGNOSED" && repair.quoteStatus !== "PENDING") {
+    const pendingStatuses = ["DIAGNOSED", "WAITING_APPROVAL"];
+    const pendingQuoteStates = ["PENDING", "PENDING_APPROVAL"];
+    if (!pendingStatuses.includes(repair.status) && !pendingQuoteStates.includes(repair.quoteStatus)) {
       return fail("No pending quote to approve for this ticket", 400);
     }
 
     const note = body?.note ? String(body.note).slice(0, 300) : null;
-    const nextStatus = decision === "APPROVED" && repair.status === "DIAGNOSED" ? "IN_REPAIR" : repair.status;
+    const nextStatus =
+      decision === "APPROVED"
+        ? repair.status === "DIAGNOSED"
+          ? "IN_REPAIR"
+          : "APPROVED"
+        : "REJECTED";
+
+    // Also sync latest pending RepairQuote version if one exists
+    const latestPendingQuote = await prisma.repairQuote.findFirst({
+      where: { repairId: repair.id, status: "PENDING_APPROVAL" },
+      orderBy: { version: "desc" },
+    });
+    if (latestPendingQuote) {
+      await prisma.repairQuote.update({
+        where: { id: latestPendingQuote.id },
+        data: {
+          status: decision,
+          decidedAt: new Date(),
+          decisionNotes: note ?? "Customer decision via public tracking",
+        },
+      });
+    }
 
     const updated = await prisma.repair.update({
       where: { id: repair.id },

@@ -126,3 +126,14 @@ Work Log:
 
 
 
+---
+Task ID: v0.9-wave9
+Agent: Antigravity
+Task: Complete Phone Repair Lifecycle Management System (Intake Wizard, Diagnosis History, Versioned Quotes, Technical Execution, Atomic Spare Parts, Quality Control, Payments Ledger, Delivery & Warranty Inspection, Repair Analytics)
+
+Work Log:
+- Database & Disk Photo Storage: Extended Prisma schema & idempotent SQLite migrations in src/lib/prisma.ts with 6 new models (RepairDiagnosis, RepairQuote, RepairTask, RepairQualityCheck, RepairPayment, RepairWarranty) plus branch isolation, clientRequestId idempotency, secondaryPhone, device color/battery/structured condition/unlockConsent, and parentRepairId re-repair linkage. Implemented disk-backed photo storage (src/lib/photo-storage.ts) with path-traversal protection and authenticated GET /api/uploads/repairs/[repairId]/[filename].
+- Domain Engine & 14-State Machine: Expanded REPAIR_STATUSES to all 14 canonical states with strict transition rules; split browser-safe calculateRepairPricing() & customizable QC templates into src/lib/repair-pricing.ts and server-side branch access control into src/lib/repair-lifecycle.ts.
+- Full Lifecycle Backend APIs: Added /api/repairs/[id]/diagnoses, /quotes, /tasks, /quality-checks, /deliver, and /api/reports/repairs (+ CSV export); upgraded /api/repairs, /api/repairs/[id], /status (quote approval, core QC failure, credit delivery gates), /parts (PLANNED vs atomic single-deduction ISSUED vs documented reverse-movement RETURNED), /payment (RepairPayment ledger with PAY-... refs), /photos, /warranty-claim (explicit warranty inspection decision + linked re-repair), and /api/tracking/[ticket]/approve.
+- Frontend UX: Built 6-step Phone Intake Wizard (src/components/repairs/intake-wizard.tsx) with printable intake receipt & double-submit protection; upgraded /repairs with KPI cards, search, status/tech/branch/priority/date filters, and 7-column Kanban; rebuilt /repairs/[id] into a 10-tab lifecycle workspace with modular tab components; integrated Repair Lifecycle Analytics & CSV export in /reports and branch/credit-delivery settings in /settings.
+- Trilingual Parity & E2E Tests: Added 171 keys across ar/en/fr locales; added src/__tests__/repair-lifecycle.test.ts covering all 12 Section 17 acceptance criteria. Verified 115/115 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build all passing with 0 errors.

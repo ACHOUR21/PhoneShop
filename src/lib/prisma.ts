@@ -257,11 +257,64 @@ function migrate(db: DatabaseSync) {
       reference TEXT, notes TEXT, paidAt TEXT NOT NULL,
       createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS RepairDiagnosis (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      technicianId TEXT REFERENCES User(id),
+      reportedIssue TEXT NOT NULL, observedSymptoms TEXT, discoveredFault TEXT NOT NULL,
+      testMeasurements TEXT, probableCause TEXT, proposedRepair TEXT NOT NULL,
+      requiredParts TEXT, partsCostEstimate REAL NOT NULL DEFAULT 0,
+      laborCostEstimate REAL NOT NULL DEFAULT 0, totalEstimate REAL NOT NULL DEFAULT 0,
+      estimatedMinutes INTEGER NOT NULL DEFAULT 60, notes TEXT, createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairQuote (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL DEFAULT 1, faultSummary TEXT NOT NULL, proposedWork TEXT NOT NULL,
+      items TEXT, partsTotal REAL NOT NULL DEFAULT 0, laborCost REAL NOT NULL DEFAULT 0,
+      extraServices REAL NOT NULL DEFAULT 0, discount REAL NOT NULL DEFAULT 0,
+      tax REAL NOT NULL DEFAULT 0, total REAL NOT NULL DEFAULT 0,
+      validUntil TEXT, status TEXT NOT NULL DEFAULT 'DRAFT',
+      decidedAt TEXT, decidedById TEXT REFERENCES User(id), decisionNotes TEXT,
+      createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairTask (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, type TEXT NOT NULL DEFAULT 'STEP',
+      status TEXT NOT NULL DEFAULT 'PENDING', technicianId TEXT REFERENCES User(id),
+      durationMinutes INTEGER NOT NULL DEFAULT 0, notes TEXT,
+      requiresApproval INTEGER NOT NULL DEFAULT 0, approved INTEGER NOT NULL DEFAULT 0,
+      startedAt TEXT, completedAt TEXT, createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairQualityCheck (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      itemKey TEXT NOT NULL, label TEXT NOT NULL,
+      isCore INTEGER NOT NULL DEFAULT 1, result TEXT NOT NULL DEFAULT 'NA',
+      notes TEXT, checkedById TEXT REFERENCES User(id), checkedAt TEXT NOT NULL,
+      overrideReason TEXT, overriddenById TEXT
+    );
+    CREATE TABLE IF NOT EXISTS RepairPayment (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      referenceNumber TEXT UNIQUE NOT NULL, amount REAL NOT NULL DEFAULT 0,
+      paymentMethod TEXT NOT NULL DEFAULT 'cash', notes TEXT,
+      receivedById TEXT REFERENCES User(id), paidAt TEXT NOT NULL, createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS RepairWarranty (
+      id TEXT PRIMARY KEY, repairId TEXT NOT NULL REFERENCES Repair(id) ON DELETE CASCADE,
+      warrantyDays INTEGER NOT NULL DEFAULT 30, startsAt TEXT NOT NULL, endsAt TEXT NOT NULL,
+      terms TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE',
+      claimCheckResult TEXT, claimDecisionReason TEXT,
+      inspectedById TEXT REFERENCES User(id), inspectedAt TEXT, createdAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
     CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
+    CREATE INDEX IF NOT EXISTS idx_repair_diag_repair ON RepairDiagnosis(repairId);
+    CREATE INDEX IF NOT EXISTS idx_repair_quote_repair ON RepairQuote(repairId);
+    CREATE INDEX IF NOT EXISTS idx_repair_task_repair ON RepairTask(repairId);
+    CREATE INDEX IF NOT EXISTS idx_repair_qc_repair ON RepairQualityCheck(repairId);
+    CREATE INDEX IF NOT EXISTS idx_repair_pay_repair ON RepairPayment(repairId);
+    CREATE INDEX IF NOT EXISTS idx_repair_war_repair ON RepairWarranty(repairId);
     CREATE INDEX IF NOT EXISTS idx_sale_created ON Sale(createdAt);
     CREATE INDEX IF NOT EXISTS idx_notif_created ON Notification(createdAt);
     CREATE INDEX IF NOT EXISTS idx_notif_read_user ON NotificationRead(userId);
@@ -275,15 +328,45 @@ function migrate(db: DatabaseSync) {
   // Idempotent upgrades for existing SQLite databases created with older versions
   ensureColumn(db, "User", "twoFactorRecoveryCodes", "TEXT");
   ensureColumn(db, "User", "commissionRate", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "User", "branch", "TEXT");
+  ensureColumn(db, "Customer", "secondaryPhone", "TEXT");
+  ensureColumn(db, "Repair", "clientRequestId", "TEXT");
+  ensureColumn(db, "Repair", "branch", "TEXT NOT NULL DEFAULT 'Main'");
+  ensureColumn(db, "Repair", "createdById", "TEXT REFERENCES User(id)");
+  ensureColumn(db, "Repair", "color", "TEXT");
+  ensureColumn(db, "Repair", "batteryLevel", "INTEGER");
   ensureColumn(db, "Repair", "passcode", "TEXT");
+  ensureColumn(db, "Repair", "unlockConsent", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "unlockConsentNote", "TEXT");
   ensureColumn(db, "Repair", "accessories", "TEXT");
+  ensureColumn(db, "Repair", "deviceCondition", "TEXT");
   ensureColumn(db, "Repair", "conditionNotes", "TEXT");
+  ensureColumn(db, "Repair", "laborCost", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "extraServicesCost", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "discount", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "tax", "REAL NOT NULL DEFAULT 0");
   ensureColumn(db, "Repair", "paidAmount", "REAL NOT NULL DEFAULT 0");
   ensureColumn(db, "Repair", "paymentStatus", "TEXT NOT NULL DEFAULT 'UNPAID'");
   ensureColumn(db, "Repair", "paymentMethod", "TEXT");
   ensureColumn(db, "Repair", "warrantyDays", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "Repair", "requiresApproval", "INTEGER NOT NULL DEFAULT 1");
   ensureColumn(db, "Repair", "quoteStatus", "TEXT NOT NULL DEFAULT 'NONE'");
   ensureColumn(db, "Repair", "quoteRespondedAt", "TEXT");
+  ensureColumn(db, "Repair", "startedAt", "TEXT");
+  ensureColumn(db, "Repair", "readyAt", "TEXT");
+  ensureColumn(db, "Repair", "notifiedAt", "TEXT");
+  ensureColumn(db, "Repair", "notifyMethod", "TEXT");
+  ensureColumn(db, "Repair", "deliveredById", "TEXT REFERENCES User(id)");
+  ensureColumn(db, "Repair", "receivedByName", "TEXT");
+  ensureColumn(db, "Repair", "parentRepairId", "TEXT REFERENCES Repair(id)");
+  ensureColumn(db, "Repair", "isWarrantyRepair", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "RepairPart", "sku", "TEXT");
+  ensureColumn(db, "RepairPart", "supplierSource", "TEXT");
+  ensureColumn(db, "RepairPart", "batchOrSerial", "TEXT");
+  ensureColumn(db, "RepairPart", "status", "TEXT NOT NULL DEFAULT 'ISSUED'");
+  ensureColumn(db, "RepairPart", "issuedAt", "TEXT");
+  ensureColumn(db, "RepairPart", "issuedById", "TEXT");
+  ensureColumn(db, "RepairPart", "returnedAt", "TEXT");
   ensureColumn(db, "PurchaseOrder", "supplierId", "TEXT REFERENCES Supplier(id)");
   ensureColumn(db, "Sale", "refundReason", "TEXT");
   ensureColumn(db, "Sale", "refundedAt", "TEXT");
@@ -341,14 +424,24 @@ const MODELS: Record<string, ModelDef> = {
   repair: {
     table: "Repair",
     pk: "id",
-    dates: ["dueDate", "returnedAt", "quoteRespondedAt", "createdAt", "updatedAt"],
-    bools: [],
+    dates: ["dueDate", "startedAt", "readyAt", "notifiedAt", "returnedAt", "quoteRespondedAt", "createdAt", "updatedAt"],
+    bools: ["unlockConsent", "requiresApproval", "isWarrantyRepair"],
     relations: {
       customer: { model: "customer", fk: "customerId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
       assignedTo: { model: "user", fk: "assignedToId", many: false },
+      deliveredBy: { model: "user", fk: "deliveredById", many: false },
+      parentRepair: { model: "repair", fk: "parentRepairId", many: false },
+      childRepairs: { model: "repair", fk: "parentRepairId", many: true },
       history: { model: "repairStatusHistory", fk: "repairId", many: true },
       parts: { model: "repairPart", fk: "repairId", many: true },
       photos: { model: "repairPhoto", fk: "repairId", many: true },
+      diagnoses: { model: "repairDiagnosis", fk: "repairId", many: true },
+      quotes: { model: "repairQuote", fk: "repairId", many: true },
+      tasks: { model: "repairTask", fk: "repairId", many: true },
+      qualityChecks: { model: "repairQualityCheck", fk: "repairId", many: true },
+      payments: { model: "repairPayment", fk: "repairId", many: true },
+      warranties: { model: "repairWarranty", fk: "repairId", many: true },
     },
   },
   repairPhoto: {
@@ -363,11 +456,72 @@ const MODELS: Record<string, ModelDef> = {
   repairPart: {
     table: "RepairPart",
     pk: "id",
-    dates: ["createdAt"],
+    dates: ["issuedAt", "returnedAt", "createdAt"],
     bools: [],
     relations: {
       repair: { model: "repair", fk: "repairId", many: false },
       product: { model: "product", fk: "productId", many: false },
+    },
+  },
+  repairDiagnosis: {
+    table: "RepairDiagnosis",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      technician: { model: "user", fk: "technicianId", many: false },
+    },
+  },
+  repairQuote: {
+    table: "RepairQuote",
+    pk: "id",
+    dates: ["validUntil", "decidedAt", "createdAt"],
+    bools: [],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+      decidedBy: { model: "user", fk: "decidedById", many: false },
+    },
+  },
+  repairTask: {
+    table: "RepairTask",
+    pk: "id",
+    dates: ["startedAt", "completedAt", "createdAt"],
+    bools: ["requiresApproval", "approved"],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      technician: { model: "user", fk: "technicianId", many: false },
+    },
+  },
+  repairQualityCheck: {
+    table: "RepairQualityCheck",
+    pk: "id",
+    dates: ["checkedAt"],
+    bools: ["isCore"],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      checkedBy: { model: "user", fk: "checkedById", many: false },
+    },
+  },
+  repairPayment: {
+    table: "RepairPayment",
+    pk: "id",
+    dates: ["paidAt", "createdAt"],
+    bools: [],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      receivedBy: { model: "user", fk: "receivedById", many: false },
+    },
+  },
+  repairWarranty: {
+    table: "RepairWarranty",
+    pk: "id",
+    dates: ["startsAt", "endsAt", "inspectedAt", "createdAt"],
+    bools: [],
+    relations: {
+      repair: { model: "repair", fk: "repairId", many: false },
+      inspectedBy: { model: "user", fk: "inspectedById", many: false },
     },
   },
   repairStatusHistory: {
@@ -812,6 +966,7 @@ function insertRow(model: string, data: Record<string, unknown>): Record<string,
   if (cols.includes("openedAt") && row.openedAt === undefined) row.openedAt = now;
   if (cols.includes("readAt") && row.readAt === undefined) row.readAt = now;
   if (cols.includes("paidAt") && row.paidAt === undefined) row.paidAt = now;
+  if (cols.includes("checkedAt") && row.checkedAt === undefined) row.checkedAt = now;
 
   const keys = Object.keys(row).filter((k) => !MODELS[model].relations[k] && row[k] !== undefined);
   const stored = keys.map((k) => toStored(model, k, row[k]));
@@ -1005,6 +1160,12 @@ export const prisma = {
   repair: delegate("repair"),
   repairPart: delegate("repairPart"),
   repairPhoto: delegate("repairPhoto"),
+  repairDiagnosis: delegate("repairDiagnosis"),
+  repairQuote: delegate("repairQuote"),
+  repairTask: delegate("repairTask"),
+  repairQualityCheck: delegate("repairQualityCheck"),
+  repairPayment: delegate("repairPayment"),
+  repairWarranty: delegate("repairWarranty"),
   repairStatusHistory: delegate("repairStatusHistory"),
   product: delegate("product"),
   stockMovement: delegate("stockMovement"),
