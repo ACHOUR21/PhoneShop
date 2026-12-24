@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Barcode, Clock, Monitor, Package, Plus, ShoppingCart, Users, Wallet, Wrench } from "lucide-react";
+import { AlertTriangle, Barcode, CheckCircle2, Clock, MessageCircle, Monitor, Package, Plus, ShieldCheck, ShoppingCart, Users, Wallet, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -15,8 +15,9 @@ import { PageHeader, Skeleton, StatCard } from "@/components/ui/misc";
 import { RepairStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
+import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { buildWhatsAppUrl, formatCurrency, formatDate } from "@/lib/utils";
 
 async function fetchStats() {
   const res = await fetch("/api/dashboard/stats");
@@ -26,6 +27,7 @@ async function fetchStats() {
 
 export default function DashboardPage() {
   const { t } = useTranslation();
+  const { shopName } = useShopSettings();
   const canCreateRepair = usePermission("repairs.create");
   const canCreateSale = usePermission("sales.create");
   const canViewInventory = usePermission("inventory.view");
@@ -348,6 +350,67 @@ export default function DashboardPage() {
         />
       </div>
 
+      {(data.readyRepairs?.length ?? 0) > 0 && (
+        <Card className="mt-4 border-emerald-500/40">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="flex items-center gap-2 text-base text-emerald-600">
+              <CheckCircle2 className="size-4" />
+              {t("dashboard.readyForPickup")} ({data.readyRepairs.length})
+            </CardTitle>
+            <Link href="/repairs" className="text-xs text-primary hover:underline">
+              {t("dashboard.viewAll")}
+            </Link>
+          </CardHeader>
+          <CardContent className="grid gap-2 sm:grid-cols-2 text-sm">
+            {data.readyRepairs.map(
+              (r: {
+                id: string;
+                ticketNumber: string;
+                brand: string;
+                model: string;
+                finalCost: number;
+                estimatedCost: number;
+                paidAmount: number;
+                deposit: number;
+                customer?: { name: string; phone?: string };
+              }) => {
+                const bill = Number(r.finalCost) || Number(r.estimatedCost) || 0;
+                const paid = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
+                const balance = Math.max(0, bill - paid);
+                const waUrl = buildWhatsAppUrl(
+                  r.customer?.phone,
+                  `${shopName}\n${t("dashboard.readyPickupMsg")} ${r.brand} ${r.model} (${r.ticketNumber})\n${t("repairs.balance")}: ${formatCurrency(balance)}`
+                );
+                return (
+                  <div key={r.id} className="flex items-center justify-between gap-2 rounded-lg border p-2">
+                    <Link href={`/repairs/${r.id}`} className="min-w-0 flex-1 hover:underline">
+                      <span className="font-mono text-xs font-semibold text-primary" dir="ltr">
+                        {r.ticketNumber}
+                      </span>
+                      <span className="ms-2 truncate text-xs">
+                        {r.brand} {r.model} — {r.customer?.name}
+                      </span>
+                      {balance > 0 && (
+                        <span className="block text-[11px] text-amber-600">
+                          {t("repairs.balance")}: {formatCurrency(balance)}
+                        </span>
+                      )}
+                    </Link>
+                    {waUrl && (
+                      <a href={waUrl} target="_blank" rel="noreferrer" title={t("dashboard.notifyCustomer")}>
+                        <Button size="icon-sm" variant="outline" type="button">
+                          <MessageCircle className="size-4 text-emerald-600" />
+                        </Button>
+                      </a>
+                    )}
+                  </div>
+                );
+              }
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {(data.pendingQuotes?.length ?? 0) > 0 && (
         <Card className="mt-4 border-primary/40">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -403,7 +466,7 @@ export default function DashboardPage() {
         {imeiResult && (
           <div className="mt-3 space-y-3 text-sm">
             {imeiResult.serial && (
-              <div className="rounded-lg border p-3 space-y-1">
+              <div className="rounded-lg border p-3 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-mono font-bold" dir="ltr">{imeiResult.serial.imei}</span>
                   <Badge variant={imeiResult.serial.status === "IN_STOCK" ? "success" : "secondary"}>
@@ -420,6 +483,18 @@ export default function DashboardPage() {
                     {imeiResult.serial.sale.customer ? ` (${imeiResult.serial.sale.customer.name})` : ""}
                   </p>
                 )}
+                {imeiResult.serial.warrantyUntil && (() => {
+                  const active = new Date(imeiResult.serial.warrantyUntil).getTime() >= Date.now();
+                  return (
+                    <div className="pt-1">
+                      <Badge variant={active ? "success" : "destructive"}>
+                        <ShieldCheck className="me-1 size-3" />
+                        {active ? t("tracking.warrantyActive") : t("tracking.warrantyExpired")} —{" "}
+                        {t("tracking.validUntil")} {formatDate(imeiResult.serial.warrantyUntil)}
+                      </Badge>
+                    </div>
+                  );
+                })()}
               </div>
             )}
             {(imeiResult.tradeIns?.length ?? 0) > 0 && (

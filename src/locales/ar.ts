@@ -521,6 +521,20 @@ const ar: Record<string, string> = {
   "intake.cameraOk": "الكاميرا سليمة",
   "intake.biometricsOk": "البصمة / FaceID سليمة",
   "intake.simTrayMissing": "درج SIM مفقود",
+  "inventory.stocktake": "جرد المخزون",
+  "inventory.stocktakeDesc": "أدخل الكميات الفعلية المعدودة لتحديث المخزون وتسجيل الفروقات تلقائياً",
+  "inventory.systemQty": "الكمية بالنظام",
+  "inventory.countedQty": "الكمية الفعلية",
+  "inventory.variance": "الفرق",
+  "inventory.adjustedItems": "الأصناف المعدّلة",
+  "inventory.applyStocktake": "اعتماد الجرد",
+  "repairs.warrantyClaim": "مطالبة ضمان",
+  "repairs.warrantyClaimDesc": "فتح تذكرة رجوع ضمان مرتبطة بالتذكرة الأصلية بأولوية عالية وتكلفة مبدئية 0",
+  "repairs.openWarrantyTicket": "فتح تذكرة ضمان",
+  "repairs.warrantyClaimCreated": "تم إنشاء تذكرة الضمان بنجاح",
+  "dashboard.readyForPickup": "أجهزة جاهزة للاستلام",
+  "dashboard.readyPickupMsg": "جهازك جاهز للاستلام:",
+  "dashboard.notifyCustomer": "إبلاغ الزبون عبر واتساب",
 };
 
 export default ar;

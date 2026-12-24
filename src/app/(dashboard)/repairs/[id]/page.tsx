@@ -1,26 +1,28 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Camera, CreditCard, FileText, MessageCircle, Package, Plus, Printer, Tag, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Camera, CreditCard, FileText, MessageCircle, Package, Plus, Printer, ShieldAlert, ShieldCheck, Tag, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { BarcodeSvg } from "@/components/ui/barcode-svg";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/misc";
 import { PriorityBadge, RepairStatusBadge } from "@/components/ui/status-badge";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { PAYMENT_METHODS, REPAIR_PRIORITIES, STATUS_TRANSITIONS, normalizeStatus, type RepairStatus } from "@/lib/constants";
-import { formatCurrency, formatDateTime } from "@/lib/utils";
+import { buildWhatsAppUrl, formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 export default function RepairDetailPage() {
   const { t, dir } = useTranslation();
+  const router = useRouter();
+  const canCreate = usePermission("repairs.create");
   const canEdit = usePermission("repairs.edit");
   const canStatus = usePermission("repairs.status");
   const params = useParams();
@@ -32,6 +34,9 @@ export default function RepairDetailPage() {
   const [partOpen, setPartOpen] = useState(false);
   const [payOpen, setPayOpen] = useState(false);
   const [stickerOpen, setStickerOpen] = useState(false);
+  const [claimOpen, setClaimOpen] = useState(false);
+  const [claimForm, setClaimForm] = useState({ issue: "", notes: "" });
+  const [submittingClaim, setSubmittingClaim] = useState(false);
 
   const [newStatus, setNewStatus] = useState("");
   const [note, setNote] = useState("");
@@ -255,6 +260,31 @@ export default function RepairDetailPage() {
     queryClient.invalidateQueries({ queryKey: ["repair", id] });
   }
 
+  async function handleWarrantyClaim(e: React.FormEvent) {
+    e.preventDefault();
+    if (!claimForm.issue.trim()) return;
+    setSubmittingClaim(true);
+    try {
+      const res = await fetch(`/api/repairs/${id}/warranty-claim`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(claimForm),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Failed" });
+        return;
+      }
+      toast.success(t("repairs.warrantyClaimCreated"), { description: d.repair?.ticketNumber });
+      setClaimOpen(false);
+      setClaimForm({ issue: "", notes: "" });
+      queryClient.invalidateQueries({ queryKey: ["repairs"] });
+      if (d.repair?.id) router.push(`/repairs/${d.repair.id}`);
+    } finally {
+      setSubmittingClaim(false);
+    }
+  }
+
   if (isLoading) return <Skeleton className="h-96" />;
   if (!repair) return <p className="text-destructive">{t("errors.404")}</p>;
 
@@ -264,12 +294,18 @@ export default function RepairDetailPage() {
   const partsTotal = (repair.parts ?? []).reduce((s: number, p: { total: number }) => s + Number(p.total), 0);
   const BackIcon = dir === "rtl" ? ArrowRight : ArrowLeft;
 
-  const cleanPhone = String(repair.customer?.phone ?? "").replace(/[^\d+]/g, "");
-  const waPhone = cleanPhone.replace(/^\+/, "").replace(/^0/, "213");
-  const waMsg = encodeURIComponent(
+  const warrantyDays = Number(repair.warrantyDays) || 0;
+  const warrantyBase = repair.returnedAt ?? repair.updatedAt ?? repair.createdAt;
+  const warrantyExpiry =
+    warrantyDays > 0 && repair.status === "DELIVERED"
+      ? new Date(new Date(warrantyBase).getTime() + warrantyDays * 86_400_000)
+      : null;
+  const isWarrantyActive = Boolean(warrantyExpiry && warrantyExpiry.getTime() >= Date.now());
+
+  const waHref = buildWhatsAppUrl(
+    repair.customer?.phone,
     `${shop?.shop_name ?? "PhoneShop Pro"}\n${t("repairs.ticket")}: ${repair.ticketNumber}\n${repair.brand} ${repair.model}\n${t("common.status")}: ${t(`status.${repair.status}`)}\n${t("repairs.balance")}: ${formatCurrency(balance)}\n${trackingUrl}`
   );
-  const waHref = waPhone ? `https://wa.me/${waPhone}?text=${waMsg}` : null;
 
   const products: { id: string; sku: string; name: string; costPrice: number; sellPrice: number; quantity: number }[] =
     productsData?.data ?? [];
@@ -315,6 +351,12 @@ export default function RepairDetailPage() {
             <Printer className="size-4" />
             {t("common.print")}
           </Button>
+          {canCreate && repair.status === "DELIVERED" && (
+            <Button variant="outline" size="sm" onClick={() => setClaimOpen(true)}>
+              <ShieldAlert className="size-4 text-amber-600" />
+              {t("repairs.warrantyClaim")}
+            </Button>
+          )}
           {canEdit && (
             <>
               <Button
@@ -396,10 +438,18 @@ export default function RepairDetailPage() {
                     <p className="font-semibold">{repair.accessories}</p>
                   </div>
                 )}
-                {Number(repair.warrantyDays) > 0 && (
+                {warrantyDays > 0 && (
                   <div>
                     <p className="text-muted-foreground">{t("repairs.warrantyDays")}</p>
-                    <p className="font-semibold">{repair.warrantyDays} {t("common.days")}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold">{warrantyDays} {t("common.days")}</span>
+                      {warrantyExpiry && (
+                        <Badge variant={isWarrantyActive ? "success" : "secondary"}>
+                          <ShieldCheck className="me-1 size-3" />
+                          {isWarrantyActive ? t("tracking.warrantyActive") : t("tracking.warrantyExpired")} ({formatDate(warrantyExpiry)})
+                        </Badge>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -795,6 +845,50 @@ export default function RepairDetailPage() {
             {t("common.print")}
           </Button>
         </DialogFooter>
+      </Dialog>
+
+      {/* Warranty Claim / Return Ticket Dialog */}
+      <Dialog open={claimOpen} onOpenChange={setClaimOpen}>
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ShieldAlert className="size-5 text-amber-600" />
+            {t("repairs.warrantyClaim")} — {repair.ticketNumber}
+          </DialogTitle>
+          <DialogDescription>
+            {warrantyExpiry ? (
+              isWarrantyActive
+                ? `${t("tracking.warrantyActive")} (${t("tracking.validUntil")} ${formatDate(warrantyExpiry)})`
+                : `${t("tracking.warrantyExpired")} (${formatDate(warrantyExpiry)})`
+            ) : (
+              t("repairs.warrantyClaimDesc")
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleWarrantyClaim} className="space-y-3">
+          <div className="space-y-1">
+            <Label>{t("repairs.issue")} *</Label>
+            <Textarea
+              value={claimForm.issue}
+              onChange={(e) => setClaimForm((f) => ({ ...f, issue: e.target.value }))}
+              rows={3}
+              required
+            />
+          </div>
+          <div className="space-y-1">
+            <Label>{t("common.notes")} ({t("common.optional")})</Label>
+            <Textarea
+              value={claimForm.notes}
+              onChange={(e) => setClaimForm((f) => ({ ...f, notes: e.target.value }))}
+              rows={2}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setClaimOpen(false)}>{t("common.cancel")}</Button>
+            <Button type="submit" disabled={submittingClaim}>
+              {submittingClaim ? t("common.loading") : t("repairs.openWarrantyTicket")}
+            </Button>
+          </DialogFooter>
+        </form>
       </Dialog>
     </div>
   );

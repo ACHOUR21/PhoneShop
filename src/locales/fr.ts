@@ -521,6 +521,20 @@ const fr: Record<string, string> = {
   "intake.cameraOk": "Caméra OK",
   "intake.biometricsOk": "FaceID / Empreinte OK",
   "intake.simTrayMissing": "Tiroir SIM absent",
+  "inventory.stocktake": "Inventaire physique",
+  "inventory.stocktakeDesc": "Saisissez les quantités comptées pour régulariser le stock et enregistrer les écarts",
+  "inventory.systemQty": "Stock système",
+  "inventory.countedQty": "Quantité comptée",
+  "inventory.variance": "Écart",
+  "inventory.adjustedItems": "Articles ajustés",
+  "inventory.applyStocktake": "Valider l'inventaire",
+  "repairs.warrantyClaim": "Retour garantie",
+  "repairs.warrantyClaimDesc": "Ouvrir un ticket retour garantie prioritaire lié à cette réparation",
+  "repairs.openWarrantyTicket": "Ouvrir ticket garantie",
+  "repairs.warrantyClaimCreated": "Ticket de garantie créé",
+  "dashboard.readyForPickup": "Prêts à être récupérés",
+  "dashboard.readyPickupMsg": "Votre appareil est prêt à être récupéré :",
+  "dashboard.notifyCustomer": "Prévenir le client sur WhatsApp",
 };
 
 export default fr;

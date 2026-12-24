@@ -521,6 +521,20 @@ const en: Record<string, string> = {
   "intake.cameraOk": "Camera OK",
   "intake.biometricsOk": "FaceID / TouchID OK",
   "intake.simTrayMissing": "SIM Tray Missing",
+  "inventory.stocktake": "Stocktake Audit",
+  "inventory.stocktakeDesc": "Enter physical counted quantities to reconcile stock and record adjustments automatically",
+  "inventory.systemQty": "System Qty",
+  "inventory.countedQty": "Counted Qty",
+  "inventory.variance": "Variance",
+  "inventory.adjustedItems": "Adjusted Items",
+  "inventory.applyStocktake": "Apply Stocktake",
+  "repairs.warrantyClaim": "Warranty Claim",
+  "repairs.warrantyClaimDesc": "Open a linked high-priority warranty return ticket pre-filled from this repair",
+  "repairs.openWarrantyTicket": "Open Warranty Ticket",
+  "repairs.warrantyClaimCreated": "Warranty claim ticket created",
+  "dashboard.readyForPickup": "Ready for Pickup",
+  "dashboard.readyPickupMsg": "Your device is ready for pickup:",
+  "dashboard.notifyCustomer": "Notify customer on WhatsApp",
 };
 
 export default en;

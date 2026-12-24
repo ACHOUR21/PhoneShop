@@ -35,7 +35,7 @@ import { usePermission } from "@/hooks/use-permission";
 import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
 import { PAYMENT_METHODS, SALE_STATUSES } from "@/lib/constants";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
+import { buildWhatsAppUrl, formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface Product {
   id: string;
@@ -859,27 +859,27 @@ export default function SalesPage() {
             )}
             <DialogFooter className="no-print">
               <Button variant="outline" onClick={() => setReceiptSaleId(null)}>{t("common.close")}</Button>
-              {receiptSale.customer?.phone && (
-                <a
-                  href={`https://wa.me/${String(receiptSale.customer.phone).replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
-                    `${receiptShop?.shop_name || "PhoneShop Pro"}\n${t("sales.receipt")} ${receiptSale.invoiceNumber}\n` +
-                      (receiptSale.items ?? [])
-                        .map((it: { name: string; quantity: number; total: number }) => `• ${it.name} x${it.quantity} — ${formatCurrency(it.total)}`)
-                        .join("\n") +
-                      ((receiptSale.serializedItems ?? []).length > 0
-                        ? `\nIMEI: ${(receiptSale.serializedItems as { imei: string }[]).map((s) => s.imei).join(", ")}`
-                        : "") +
-                      `\n${t("common.total")}: ${formatCurrency(receiptSale.total)}`
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <Button type="button" variant="outline">
-                    <MessageCircle className="size-4 text-emerald-600" />
-                    {t("sales.whatsappReceipt")}
-                  </Button>
-                </a>
-              )}
+              {(() => {
+                const waUrl = buildWhatsAppUrl(
+                  receiptSale.customer?.phone,
+                  `${receiptShop?.shop_name || "PhoneShop Pro"}\n${t("sales.receipt")} ${receiptSale.invoiceNumber}\n` +
+                    (receiptSale.items ?? [])
+                      .map((it: { name: string; quantity: number; total: number }) => `• ${it.name} x${it.quantity} — ${formatCurrency(it.total)}`)
+                      .join("\n") +
+                    ((receiptSale.serializedItems ?? []).length > 0
+                      ? `\nIMEI: ${(receiptSale.serializedItems as { imei: string }[]).map((s) => s.imei).join(", ")}`
+                      : "") +
+                    `\n${t("common.total")}: ${formatCurrency(receiptSale.total)}`
+                );
+                return waUrl ? (
+                  <a href={waUrl} target="_blank" rel="noreferrer">
+                    <Button type="button" variant="outline">
+                      <MessageCircle className="size-4 text-emerald-600" />
+                      {t("sales.whatsappReceipt")}
+                    </Button>
+                  </a>
+                ) : null;
+              })()}
               <Button onClick={() => window.print()}>
                 <Printer className="size-4" />
                 {t("common.print")}

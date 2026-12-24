@@ -14,7 +14,7 @@ import { POStatusBadge } from "@/components/ui/status-badge";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { PO_STATUSES } from "@/lib/constants";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { buildWhatsAppUrl, formatCurrency, formatDate } from "@/lib/utils";
 
 interface POItem {
   id: string;
@@ -294,8 +294,8 @@ export default function PurchaseOrdersPage() {
         <>
           <div className="grid gap-4">
             {orders.map((po) => {
-              const supplierPhone = po.supplierRef?.phone?.replace(/[^0-9]/g, "") ?? "";
-              const waText = encodeURIComponent(
+              const waUrl = buildWhatsAppUrl(
+                po.supplierRef?.phone,
                 `${shop?.shop_name || "PhoneShop Pro"} — ${t("po.title")} ${po.poNumber}\n` +
                   po.items.map((it) => `• ${it.name} x${it.quantity} (${formatCurrency(it.unitCost)})`).join("\n") +
                   `\n${t("common.total")}: ${formatCurrency(po.subtotal)}` +
@@ -336,8 +336,8 @@ export default function PurchaseOrdersPage() {
                         <Printer className="size-4" />
                         {t("po.printOrder")}
                       </Button>
-                      {supplierPhone && (
-                        <a href={`https://wa.me/${supplierPhone}?text=${waText}`} target="_blank" rel="noreferrer">
+                      {waUrl && (
+                        <a href={waUrl} target="_blank" rel="noreferrer">
                           <Button size="sm" variant="outline" type="button">
                             <MessageCircle className="size-4 text-emerald-600" />
                             {t("po.whatsappSupplier")}

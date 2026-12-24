@@ -102,4 +102,15 @@ Work Log:
 - Purchase Orders Printing & WhatsApp: Added PO search bar, printable Bon de Commande modal with supplier contact details & signatures, and one-click WhatsApp Supplier order button on /purchase-orders.
 - Workshop Productivity: Added Technician filter dropdown, one-click "My Repairs" toggle, and interactive Device Pre-Check intake checklist chips on /repairs.
 - Trilingual Parity & Tests: Added all Wave 6 ar/en/fr keys and expanded Vitest integration tests covering cash shift reconciliation, IMEI warranty validation, and Trade-In lifecycle sync.
+---
+Task ID: v0.7-wave7
+Agent: Antigravity
+Task: Physical Stocktake Audit, Repair Warranty Claim Tickets, Ready-for-Pickup Quick WhatsApp & IMEI Warranty Badges
+
+Work Log:
+- Physical Inventory Stocktake: Added atomic POST /api/products/stocktake endpoint recording StockMovement deltas, cost variance, and AuditLog; added searchable Stocktake Audit modal with live unit & cost value variance preview in /inventory.
+- Repair Warranty Claims: Added POST /api/repairs/[id]/warranty-claim endpoint creating a linked high-priority warranty return ticket and cross-referencing both repair histories; added live Active/Expired Warranty status badge and Warranty Claim modal on DELIVERED repairs in /repairs/[id].
+- Dashboard & WhatsApp Standardization: Added Ready-for-Pickup actionable card with one-click WhatsApp customer notifications in /dashboard + /api/dashboard/stats; rendered live Active/Expired Warranty badge in Dashboard IMEI Lookup modal; centralized WhatsApp Algerian/international phone normalization via buildWhatsAppUrl() in src/lib/utils.ts across Sales, POs, Repairs, and Dashboard.
+- Trilingual Parity & Tests: Added all Wave 7 ar/en/fr keys and expanded Vitest tests covering WhatsApp normalization and atomic stocktake variance accounting.
+
 

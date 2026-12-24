@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Barcode, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Barcode, ClipboardCheck, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -72,6 +72,13 @@ export default function InventoryPage() {
   const [importing, setImporting] = useState(false);
   const [labelProduct, setLabelProduct] = useState<ProductRow | null>(null);
 
+  // Stocktake / physical inventory audit modal
+  const [stocktakeOpen, setStocktakeOpen] = useState(false);
+  const [stocktakeSearch, setStocktakeSearch] = useState("");
+  const [stocktakeReason, setStocktakeReason] = useState("");
+  const [countedMap, setCountedMap] = useState<Record<string, string>>({});
+  const [applyingStocktake, setApplyingStocktake] = useState(false);
+
   async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -134,6 +141,54 @@ export default function InventoryPage() {
     queryFn: async () => (await fetch(`/api/products/${detailProductId}`)).json(),
     enabled: !!detailProductId,
   });
+
+  const { data: stocktakeData } = useQuery({
+    queryKey: ["products-stocktake"],
+    queryFn: async () => (await fetch("/api/products?limit=200")).json(),
+    enabled: stocktakeOpen,
+  });
+
+  const stocktakeProducts: ProductRow[] = stocktakeData?.data ?? [];
+  const stocktakeChanges = stocktakeProducts
+    .map((p) => {
+      const raw = countedMap[p.id];
+      if (raw === undefined || raw === "") return null;
+      const countedQty = Math.max(0, Math.floor(Number(raw)));
+      if (Number.isNaN(countedQty) || countedQty === p.quantity) return null;
+      const delta = countedQty - p.quantity;
+      return { product: p, countedQty, delta, valueDelta: delta * p.costPrice };
+    })
+    .filter((x): x is { product: ProductRow; countedQty: number; delta: number; valueDelta: number } => x !== null);
+
+  async function submitStocktake(e: React.FormEvent) {
+    e.preventDefault();
+    if (stocktakeChanges.length === 0) return;
+    setApplyingStocktake(true);
+    try {
+      const res = await fetch("/api/products/stocktake", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: stocktakeReason.trim() || undefined,
+          items: stocktakeChanges.map((c) => ({ productId: c.product.id, countedQty: c.countedQty })),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Failed" });
+        return;
+      }
+      toast.success(t("common.saved"), { description: `${d.reference} (${d.adjustedCount})` });
+      setStocktakeOpen(false);
+      setCountedMap({});
+      setStocktakeReason("");
+      setStocktakeSearch("");
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["products-stocktake"] });
+    } finally {
+      setApplyingStocktake(false);
+    }
+  }
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setFormState((f) => ({ ...f, [k]: e.target.value }));
@@ -257,7 +312,11 @@ export default function InventoryPage() {
         description={`${t("inventory.subtitle")} — ${t("inventory.value")}: ${formatCurrency(stockValue)}`}
         action={
           canEdit ? (
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => setStocktakeOpen(true)}>
+                <ClipboardCheck className="size-4" />
+                {t("inventory.stocktake")}
+              </Button>
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 <Upload className="size-4" />
                 {t("inventory.importCsv")}
@@ -629,6 +688,116 @@ export default function InventoryPage() {
             {t("common.print")}
           </Button>
         </DialogFooter>
+      </Dialog>
+
+      {/* Physical Inventory Stocktake / Audit modal */}
+      <Dialog open={stocktakeOpen} onOpenChange={setStocktakeOpen} className="max-w-3xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <ClipboardCheck className="size-5 text-primary" />
+            {t("inventory.stocktake")}
+          </DialogTitle>
+          <DialogDescription>{t("inventory.stocktakeDesc")}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submitStocktake} className="space-y-3">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <div className="relative">
+              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder={t("common.search")}
+                value={stocktakeSearch}
+                onChange={(e) => setStocktakeSearch(e.target.value)}
+                className="ps-9"
+              />
+            </div>
+            <Input
+              placeholder={t("inventory.reason")}
+              value={stocktakeReason}
+              onChange={(e) => setStocktakeReason(e.target.value)}
+            />
+          </div>
+
+          <div className="max-h-72 overflow-y-auto rounded-lg border">
+            <table className="w-full text-xs">
+              <thead className="sticky top-0 bg-muted/90 backdrop-blur">
+                <tr>
+                  <th className="p-2 text-start">{t("inventory.product")}</th>
+                  <th className="p-2 text-center">{t("inventory.systemQty")}</th>
+                  <th className="p-2 text-center">{t("inventory.countedQty")}</th>
+                  <th className="p-2 text-end">{t("inventory.variance")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {stocktakeProducts
+                  .filter((p) => {
+                    const q = stocktakeSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+                  })
+                  .map((p) => {
+                    const raw = countedMap[p.id];
+                    const hasVal = raw !== undefined && raw !== "";
+                    const parsed = hasVal ? Math.max(0, Math.floor(Number(raw))) : p.quantity;
+                    const delta = Number.isNaN(parsed) ? 0 : parsed - p.quantity;
+                    return (
+                      <tr key={p.id} className={delta !== 0 ? "bg-amber-500/5" : ""}>
+                        <td className="p-2">
+                          <p className="font-medium">{p.name}</p>
+                          <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">{p.sku}</p>
+                        </td>
+                        <td className="p-2 text-center font-semibold">{p.quantity}</td>
+                        <td className="p-2 text-center">
+                          <Input
+                            type="number"
+                            min="0"
+                            placeholder={String(p.quantity)}
+                            value={raw ?? ""}
+                            onChange={(e) => setCountedMap((m) => ({ ...m, [p.id]: e.target.value }))}
+                            className="mx-auto h-7 w-20 text-center"
+                            dir="ltr"
+                          />
+                        </td>
+                        <td
+                          className={`p-2 text-end font-bold ${
+                            delta > 0 ? "text-emerald-600" : delta < 0 ? "text-destructive" : "text-muted-foreground"
+                          }`}
+                        >
+                          {delta === 0 ? "0" : delta > 0 ? `+${delta}` : delta}
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+            <span>
+              {t("inventory.adjustedItems")}: <strong>{stocktakeChanges.length}</strong>
+            </span>
+            <span>
+              {t("inventory.variance")}:{" "}
+              <strong
+                className={
+                  stocktakeChanges.reduce((s, c) => s + c.delta, 0) < 0 ? "text-destructive" : "text-emerald-600"
+                }
+              >
+                {stocktakeChanges.reduce((s, c) => s + c.delta, 0) > 0 ? "+" : ""}
+                {stocktakeChanges.reduce((s, c) => s + c.delta, 0)} (
+                {formatCurrency(stocktakeChanges.reduce((s, c) => s + c.valueDelta, 0))})
+              </strong>
+            </span>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setStocktakeOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit" disabled={applyingStocktake || stocktakeChanges.length === 0}>
+              {applyingStocktake ? t("common.loading") : t("inventory.applyStocktake")}
+            </Button>
+          </DialogFooter>
+        </form>
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>

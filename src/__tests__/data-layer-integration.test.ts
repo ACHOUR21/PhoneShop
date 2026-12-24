@@ -267,4 +267,60 @@ describe("SQLite data layer integration", () => {
     expect(soldSerial?.warrantyUntil).toBeTruthy();
     expect(soldTradeIn?.status).toBe("SOLD");
   });
+
+  it("normalizes Algerian local and international phones into WhatsApp URLs", async () => {
+    const { normalizeWhatsAppPhone, buildWhatsAppUrl } = await import("@/lib/utils");
+    expect(normalizeWhatsAppPhone("0550 12 34 56")).toBe("213550123456");
+    expect(normalizeWhatsAppPhone("+213 661-99-88-77")).toBe("213661998877");
+    expect(normalizeWhatsAppPhone("0033612345678")).toBe("33612345678");
+    expect(normalizeWhatsAppPhone("")).toBe("");
+    const url = buildWhatsAppUrl("0770123456", "Ready!");
+    expect(url).toBe("https://wa.me/213770123456?text=Ready!");
+    expect(buildWhatsAppUrl(null, "Hi")).toBeNull();
+  });
+
+  it("applies atomic physical stocktake adjustments with StockMovement deltas", async () => {
+    const p1 = await prisma.product.create({
+      data: { sku: "ST-ITEM-1", name: "Screen OLED", costPrice: 5000, sellPrice: 8000, quantity: 10 },
+    });
+    const p2 = await prisma.product.create({
+      data: { sku: "ST-ITEM-2", name: "Battery Pro", costPrice: 2000, sellPrice: 3500, quantity: 4 },
+    });
+
+    const summary = await prisma.$transaction(async (tx) => {
+      const updates = [
+        { id: p1.id, counted: 8 },
+        { id: p2.id, counted: 7 },
+      ];
+      let netUnits = 0;
+      let netValue = 0;
+      for (const u of updates) {
+        const cur = await tx.product.findUnique({ where: { id: u.id } });
+        if (!cur || cur.quantity === u.counted) continue;
+        const delta = u.counted - cur.quantity;
+        await tx.product.update({ where: { id: u.id }, data: { quantity: u.counted } });
+        await tx.stockMovement.create({
+          data: {
+            productId: u.id,
+            type: "ADJUSTMENT",
+            quantity: delta,
+            beforeQty: cur.quantity,
+            afterQty: u.counted,
+            reference: "ST-TEST-1",
+            reason: "Monthly audit",
+          },
+        });
+        netUnits += delta;
+        netValue += delta * Number(cur.costPrice);
+      }
+      return { netUnits, netValue };
+    });
+
+    // p1: -2 * 5000 = -10000; p2: +3 * 2000 = +6000 => netUnits +1, netValue -4000
+    expect(summary.netUnits).toBe(1);
+    expect(summary.netValue).toBe(-4000);
+    expect((await prisma.product.findUnique({ where: { id: p1.id } }))?.quantity).toBe(8);
+    expect((await prisma.product.findUnique({ where: { id: p2.id } }))?.quantity).toBe(7);
+    expect(await prisma.stockMovement.findMany({ where: { reference: "ST-TEST-1" } })).toHaveLength(2);
+  });
 });

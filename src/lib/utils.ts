@@ -55,3 +55,20 @@ export function generateTicketNumber(prefix = "R"): string {
 export function slugify(text: string): string {
   return text.toLowerCase().trim().replace(/[\s_]+/g, "-").replace(/[^\w-]+/g, "");
 }
+
+export function normalizeWhatsAppPhone(phone: string | null | undefined, defaultCountryCode = "213"): string {
+  if (!phone) return "";
+  const cleaned = String(phone).replace(/[^\d+]/g, "");
+  if (!cleaned) return "";
+  if (cleaned.startsWith("+")) return cleaned.slice(1);
+  if (cleaned.startsWith("00")) return cleaned.slice(2);
+  if (cleaned.startsWith("0")) return `${defaultCountryCode}${cleaned.slice(1)}`;
+  return cleaned;
+}
+
+export function buildWhatsAppUrl(phone: string | null | undefined, message: string): string | null {
+  const normalized = normalizeWhatsAppPhone(phone);
+  if (!normalized) return null;
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
+}
+

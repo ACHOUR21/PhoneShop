@@ -61,7 +61,7 @@ export async function GET() {
     }),
   ]);
 
-  const [overdueRepairs, pendingQuotes, supplierAgg] = await Promise.all([
+  const [overdueRepairs, pendingQuotes, readyRepairs, supplierAgg] = await Promise.all([
     prisma.repair.findMany({
       where: {
         dueDate: { lt: now },
@@ -79,6 +79,12 @@ export async function GET() {
       include: { customer: { select: { name: true } } },
       orderBy: { updatedAt: "desc" },
       take: 5,
+    }),
+    prisma.repair.findMany({
+      where: { status: "READY" },
+      include: { customer: { select: { name: true, phone: true } } },
+      orderBy: { updatedAt: "desc" },
+      take: 6,
     }),
     prisma.supplier.aggregate({ _sum: { balance: true } }),
   ]);
@@ -143,6 +149,7 @@ export async function GET() {
     lowStockItems: lowStockItems.slice(0, 5),
     overdueRepairs,
     pendingQuotes,
+    readyRepairs,
     revenueByDay: days,
     repairsByStatus: repairsByStatusRaw.map((r) => ({ status: r.status, count: r._count.status })),
     recentRepairs,
