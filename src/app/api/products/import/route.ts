@@ -3,6 +3,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { logAudit } from "@/lib/audit";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 function parseCSVLine(line: string): string[] {
   const result: string[] = [];
@@ -78,6 +79,10 @@ export async function POST(req: NextRequest) {
 
         const existing = await tx.product.findUnique({ where: { sku } });
         if (existing) {
+          if (!assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+            errors.push(`Row ${i + 1}: SKU '${sku}' is unavailable`);
+            continue;
+          }
           await tx.product.update({
             where: { id: existing.id },
             data: { name, category, brand, costPrice, sellPrice, quantity, minQuantity },
@@ -98,7 +103,7 @@ export async function POST(req: NextRequest) {
           updated += 1;
         } else {
           const p = await tx.product.create({
-            data: { sku, name, category, brand, costPrice, sellPrice, quantity, minQuantity },
+            data: { tenantId: auth.tenantId, sku, name, category, brand, costPrice, sellPrice, quantity, minQuantity },
           });
           if (quantity > 0) {
             await tx.stockMovement.create({

@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { isAuthResponse, ok, requireAuth } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET(req: NextRequest) {
   const auth = await requireAuth();
@@ -9,7 +10,7 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const where = { OR: [{ userId: null }, { userId: auth.userId }] };
+  const where = { tenantId: auth.tenantId, OR: [{ userId: null }, { userId: auth.userId }] };
   const [rawNotifications, userReads] = await Promise.all([
     prisma.notification.findMany({ where, orderBy: { createdAt: "desc" }, take: limit }),
     prisma.notificationRead.findMany({
@@ -37,7 +38,7 @@ export async function PATCH(req: NextRequest) {
 
   if (singleId) {
     const notif = await prisma.notification.findUnique({ where: { id: singleId } });
-    if (notif) {
+    if (notif && assertTenantOwnership(notif.tenantId, auth.tenantId)) {
       if (notif.userId === auth.userId) {
         await prisma.notification.update({ where: { id: singleId }, data: { read: true } });
       }
@@ -53,15 +54,15 @@ export async function PATCH(req: NextRequest) {
     return ok({ marked: true });
   }
 
-  // Mark all visible notifications as read ONLY for this user (do not affect other users' global notifications)
+  // Mark all visible notifications as read ONLY for this user in their tenant
   const visible = await prisma.notification.findMany({
-    where: { OR: [{ userId: null }, { userId: auth.userId }] },
+    where: { tenantId: auth.tenantId, OR: [{ userId: null }, { userId: auth.userId }] },
     select: { id: true, userId: true },
     take: 200,
   });
 
   await prisma.notification.updateMany({
-    where: { userId: auth.userId, read: false },
+    where: { tenantId: auth.tenantId, userId: auth.userId, read: false },
     data: { read: true },
   });
 

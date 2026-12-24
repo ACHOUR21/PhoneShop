@@ -2,23 +2,57 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET() {
   const auth = await requirePermissionApi("settings.manage");
   if (isAuthResponse(auth)) return auth;
+
+  const tenantId = auth.tenantId;
 
   const [
     settings,
     users,
     customers,
     suppliers,
-    supplierPayments,
     products,
-    serializedItems,
-    stockMovements,
     tradeIns,
     repairServices,
     repairs,
+    sales,
+    purchaseOrders,
+    expenses,
+    cashShifts,
+    auditLogs,
+  ] = await Promise.all([
+    prisma.setting.findMany(),
+    prisma.user.findMany({
+      where: { tenantId },
+      select: { id: true, name: true, email: true, role: true, branch: true, phone: true, active: true, language: true, commissionRate: true, createdAt: true },
+    }),
+    prisma.customer.findMany({ where: { tenantId } }),
+    prisma.supplier.findMany({ where: { tenantId } }),
+    prisma.product.findMany({ where: { tenantId } }),
+    prisma.tradeIn.findMany({ where: { tenantId } }),
+    prisma.repairService.findMany({ where: { tenantId } }),
+    prisma.repair.findMany({ where: { tenantId } }),
+    prisma.sale.findMany({ where: { tenantId } }),
+    prisma.purchaseOrder.findMany({ where: { tenantId } }),
+    prisma.expense.findMany({ where: { tenantId } }),
+    prisma.cashShift.findMany({ where: { tenantId } }),
+    prisma.auditLog.findMany({ where: { tenantId }, take: 2000, orderBy: { createdAt: "desc" } }),
+  ]);
+
+  const supplierIds = suppliers.map((s) => s.id);
+  const productIds = products.map((p) => p.id);
+  const repairIds = repairs.map((r) => r.id);
+  const saleIds = sales.map((s) => s.id);
+  const poIds = purchaseOrders.map((o) => o.id);
+
+  const [
+    supplierPayments,
+    serializedItems,
+    stockMovements,
     repairParts,
     repairPhotos,
     repairHistory,
@@ -28,47 +62,28 @@ export async function GET() {
     repairQualityChecks,
     repairPayments,
     repairWarranties,
-    sales,
     saleItems,
-    purchaseOrders,
     purchaseItems,
-    expenses,
-    cashShifts,
-    auditLogs,
   ] = await Promise.all([
-    prisma.setting.findMany(),
-    prisma.user.findMany({
-      select: { id: true, name: true, email: true, role: true, branch: true, phone: true, active: true, language: true, commissionRate: true, createdAt: true },
-    }),
-    prisma.customer.findMany(),
-    prisma.supplier.findMany(),
-    prisma.supplierPayment.findMany(),
-    prisma.product.findMany(),
-    prisma.serializedItem.findMany(),
-    prisma.stockMovement.findMany(),
-    prisma.tradeIn.findMany(),
-    prisma.repairService.findMany(),
-    prisma.repair.findMany(),
-    prisma.repairPart.findMany(),
-    prisma.repairPhoto.findMany(),
-    prisma.repairStatusHistory.findMany(),
-    prisma.repairDiagnosis.findMany(),
-    prisma.repairQuote.findMany(),
-    prisma.repairTask.findMany(),
-    prisma.repairQualityCheck.findMany(),
-    prisma.repairPayment.findMany(),
-    prisma.repairWarranty.findMany(),
-    prisma.sale.findMany(),
-    prisma.saleItem.findMany(),
-    prisma.purchaseOrder.findMany(),
-    prisma.purchaseItem.findMany(),
-    prisma.expense.findMany(),
-    prisma.cashShift.findMany(),
-    prisma.auditLog.findMany({ take: 2000, orderBy: { createdAt: "desc" } }),
+    supplierIds.length ? prisma.supplierPayment.findMany({ where: { supplierId: { in: supplierIds } } }) : Promise.resolve([]),
+    productIds.length ? prisma.serializedItem.findMany({ where: { productId: { in: productIds } } }) : Promise.resolve([]),
+    productIds.length ? prisma.stockMovement.findMany({ where: { productId: { in: productIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairPart.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairPhoto.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairStatusHistory.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairDiagnosis.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairQuote.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairTask.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairQualityCheck.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairPayment.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    repairIds.length ? prisma.repairWarranty.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
+    saleIds.length ? prisma.saleItem.findMany({ where: { saleId: { in: saleIds } } }) : Promise.resolve([]),
+    poIds.length ? prisma.purchaseItem.findMany({ where: { poId: { in: poIds } } }) : Promise.resolve([]),
   ]);
 
   await logAudit({
     userId: auth.userId,
+    tenantId,
     action: "system.backup_exported",
     entity: "system",
   });
@@ -78,6 +93,7 @@ export async function GET() {
     app: "PhoneShop Pro",
     version: "0.4.0",
     schemaVersion: 5,
+    tenantId,
     data: {
       settings,
       users,
@@ -118,10 +134,12 @@ export async function GET() {
   });
 }
 
-// Safe idempotent JSON backup restore (preserves existing users/sessions so admin is never locked out)
+// Safe idempotent JSON backup restore (tenant-scoped; preserves existing users/sessions so admin is never locked out)
 export async function POST(req: NextRequest) {
   const auth = await requirePermissionApi("settings.manage");
   if (isAuthResponse(auth)) return auth;
+
+  const tenantId = auth.tenantId;
 
   try {
     const body = await req.json();
@@ -156,26 +174,34 @@ export async function POST(req: NextRequest) {
       if (Array.isArray(data.customers)) {
         for (const c of data.customers as { name?: string; phone?: string; secondaryPhone?: string | null; email?: string | null; address?: string | null; city?: string | null; notes?: string | null }[]) {
           if (!c?.name || !c?.phone) continue;
-          await tx.customer.upsert({
-            where: { phone: String(c.phone) },
-            update: {
-              name: String(c.name),
-              secondaryPhone: c.secondaryPhone ?? null,
-              email: c.email ?? null,
-              address: c.address ?? null,
-              city: c.city ?? null,
-              notes: c.notes ?? null,
-            },
-            create: {
-              name: String(c.name),
-              phone: String(c.phone),
-              secondaryPhone: c.secondaryPhone ?? null,
-              email: c.email ?? null,
-              address: c.address ?? null,
-              city: c.city ?? null,
-              notes: c.notes ?? null,
-            },
-          });
+          const existing = await tx.customer.findUnique({ where: { phone: String(c.phone) } });
+          if (existing) {
+            if (!assertTenantOwnership(existing.tenantId, tenantId)) continue;
+            await tx.customer.update({
+              where: { id: existing.id },
+              data: {
+                name: String(c.name),
+                secondaryPhone: c.secondaryPhone ?? null,
+                email: c.email ?? null,
+                address: c.address ?? null,
+                city: c.city ?? null,
+                notes: c.notes ?? null,
+              },
+            });
+          } else {
+            await tx.customer.create({
+              data: {
+                tenantId,
+                name: String(c.name),
+                phone: String(c.phone),
+                secondaryPhone: c.secondaryPhone ?? null,
+                email: c.email ?? null,
+                address: c.address ?? null,
+                city: c.city ?? null,
+                notes: c.notes ?? null,
+              },
+            });
+          }
           restored.customers += 1;
         }
       }
@@ -185,8 +211,9 @@ export async function POST(req: NextRequest) {
           if (!sp?.name) continue;
           const existing = sp.id
             ? await tx.supplier.findUnique({ where: { id: sp.id } })
-            : await tx.supplier.findFirst({ where: { name: String(sp.name) } });
+            : await tx.supplier.findFirst({ where: { tenantId, name: String(sp.name) } });
           if (existing) {
+            if (!assertTenantOwnership(existing.tenantId, tenantId)) continue;
             await tx.supplier.update({
               where: { id: existing.id },
               data: {
@@ -202,6 +229,7 @@ export async function POST(req: NextRequest) {
           } else {
             await tx.supplier.create({
               data: {
+                tenantId,
                 name: String(sp.name),
                 phone: sp.phone ?? null,
                 email: sp.email ?? null,
@@ -219,30 +247,38 @@ export async function POST(req: NextRequest) {
       if (Array.isArray(data.products)) {
         for (const p of data.products as { sku?: string; name?: string; category?: string; brand?: string | null; description?: string | null; costPrice?: number; sellPrice?: number; quantity?: number; minQuantity?: number }[]) {
           if (!p?.sku || !p?.name) continue;
-          await tx.product.upsert({
-            where: { sku: String(p.sku) },
-            update: {
-              name: String(p.name),
-              category: String(p.category || "general"),
-              brand: p.brand ?? null,
-              description: p.description ?? null,
-              costPrice: Number(p.costPrice) || 0,
-              sellPrice: Number(p.sellPrice) || 0,
-              quantity: Math.max(0, Math.floor(Number(p.quantity) || 0)),
-              minQuantity: Math.max(0, Math.floor(Number(p.minQuantity) || 5)),
-            },
-            create: {
-              sku: String(p.sku),
-              name: String(p.name),
-              category: String(p.category || "general"),
-              brand: p.brand ?? null,
-              description: p.description ?? null,
-              costPrice: Number(p.costPrice) || 0,
-              sellPrice: Number(p.sellPrice) || 0,
-              quantity: Math.max(0, Math.floor(Number(p.quantity) || 0)),
-              minQuantity: Math.max(0, Math.floor(Number(p.minQuantity) || 5)),
-            },
-          });
+          const existing = await tx.product.findUnique({ where: { sku: String(p.sku) } });
+          if (existing) {
+            if (!assertTenantOwnership(existing.tenantId, tenantId)) continue;
+            await tx.product.update({
+              where: { id: existing.id },
+              data: {
+                name: String(p.name),
+                category: String(p.category || "general"),
+                brand: p.brand ?? null,
+                description: p.description ?? null,
+                costPrice: Number(p.costPrice) || 0,
+                sellPrice: Number(p.sellPrice) || 0,
+                quantity: Math.max(0, Math.floor(Number(p.quantity) || 0)),
+                minQuantity: Math.max(0, Math.floor(Number(p.minQuantity) || 5)),
+              },
+            });
+          } else {
+            await tx.product.create({
+              data: {
+                tenantId,
+                sku: String(p.sku),
+                name: String(p.name),
+                category: String(p.category || "general"),
+                brand: p.brand ?? null,
+                description: p.description ?? null,
+                costPrice: Number(p.costPrice) || 0,
+                sellPrice: Number(p.sellPrice) || 0,
+                quantity: Math.max(0, Math.floor(Number(p.quantity) || 0)),
+                minQuantity: Math.max(0, Math.floor(Number(p.minQuantity) || 5)),
+              },
+            });
+          }
           restored.products += 1;
         }
       }
@@ -254,6 +290,7 @@ export async function POST(req: NextRequest) {
           if (!existing) {
             await tx.repairService.create({
               data: {
+                tenantId,
                 name: String(srv.name),
                 deviceType: String(srv.deviceType || "phone"),
                 defaultPrice: Number(srv.defaultPrice) || 0,
@@ -274,6 +311,7 @@ export async function POST(req: NextRequest) {
           if (!existing) {
             await tx.expense.create({
               data: {
+                tenantId,
                 title: String(ex.title),
                 category: String(ex.category || "general"),
                 amount: Number(ex.amount) || 0,
@@ -295,6 +333,7 @@ export async function POST(req: NextRequest) {
           if (!existing) {
             await tx.tradeIn.create({
               data: {
+                tenantId,
                 referenceNumber: String(ti.referenceNumber),
                 sellerName: String(ti.sellerName),
                 sellerPhone: String(ti.sellerPhone ?? ""),
@@ -322,6 +361,7 @@ export async function POST(req: NextRequest) {
 
     await logAudit({
       userId: auth.userId,
+      tenantId,
       action: "system.backup_restored",
       entity: "system",
       details: restored,

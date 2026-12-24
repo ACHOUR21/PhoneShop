@@ -189,6 +189,7 @@ export async function POST(req: NextRequest) {
     for (const lp of lowStockAlerts) {
       await prisma.notification.create({
         data: {
+          tenantId: auth.tenantId,
           title: `Low stock: ${lp.name}`,
           message: `Only ${lp.quantity} left (min ${lp.minQuantity})`,
           type: "stock",
@@ -206,6 +207,7 @@ export async function POST(req: NextRequest) {
 
     await prisma.notification.create({
       data: {
+        tenantId: auth.tenantId,
         title: `New sale ${sale.invoiceNumber}`,
         message: `Total ${total} — ${paymentMethod}`,
         type: "sale",

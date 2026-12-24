@@ -8,7 +8,8 @@ export async function GET(req: NextRequest) {
   if (isAuthResponse(auth)) return auth;
 
   const userBranch = await getUserBranch(auth.userId);
-  const branchFilter = userBranch ? { branch: userBranch } : {};
+  const tenantFilter = { tenantId: auth.tenantId };
+  const branchFilter = userBranch ? { ...tenantFilter, branch: userBranch } : tenantFilter;
 
   const { searchParams } = new URL(req.url);
   const fromParam = searchParams.get("from");
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
 
   const [sales, repairs, expenses, shifts, tradeIns] = await Promise.all([
     prisma.sale.findMany({
-      where: { createdAt: { gte: fromDate, lte: toDate }, status: { in: ["COMPLETED", "PENDING"] } },
+      where: { ...tenantFilter, createdAt: { gte: fromDate, lte: toDate }, status: { in: ["COMPLETED", "PENDING"] } },
       include: { items: { include: { product: { select: { costPrice: true, name: true, sku: true } } } } },
     }),
     prisma.repair.findMany({
@@ -30,16 +31,16 @@ export async function GET(req: NextRequest) {
       include: { parts: true, payments: true, assignedTo: { select: { id: true, name: true, commissionRate: true } } },
     }),
     prisma.expense.findMany({
-      where: { date: { gte: fromDate, lte: toDate } },
+      where: { ...tenantFilter, date: { gte: fromDate, lte: toDate } },
     }),
     prisma.cashShift.findMany({
-      where: { openedAt: { gte: fromDate, lte: toDate } },
+      where: { ...tenantFilter, openedAt: { gte: fromDate, lte: toDate } },
       include: { user: { select: { name: true } } },
       orderBy: { openedAt: "desc" },
       take: 20,
     }),
     prisma.tradeIn.findMany({
-      where: { createdAt: { gte: fromDate, lte: toDate } },
+      where: { ...tenantFilter, createdAt: { gte: fromDate, lte: toDate } },
     }),
   ]);
 

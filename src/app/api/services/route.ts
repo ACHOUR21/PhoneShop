@@ -3,6 +3,7 @@ import { z } from "zod";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { DEVICE_TYPES } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 const serviceSchema = z.object({
   name: z.string().min(2).max(200),
@@ -17,7 +18,7 @@ export async function GET() {
   if (isAuthResponse(auth)) return auth;
 
   const services = await prisma.repairService.findMany({
-    where: { active: true },
+    where: { tenantId: auth.tenantId, active: true },
     orderBy: { name: "asc" },
   });
   return ok({ data: services });
@@ -33,7 +34,10 @@ export async function POST(req: NextRequest) {
     if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid input", 422);
 
     const service = await prisma.repairService.create({
-      data: parsed.data,
+      data: {
+        ...parsed.data,
+        tenantId: auth.tenantId,
+      },
     });
     return ok({ service }, 201);
   } catch (e) {
@@ -51,6 +55,10 @@ export async function DELETE(req: NextRequest) {
   if (!id) return fail("id required", 422);
 
   try {
+    const existing = await prisma.repairService.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Service not found", 404);
+    }
     await prisma.repairService.delete({ where: { id } });
     return ok({ deleted: true });
   } catch {

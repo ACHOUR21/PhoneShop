@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("users.manage");
@@ -10,6 +11,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
+    const targetUser = await prisma.user.findUnique({ where: { id } });
+    if (!targetUser || (!auth.isSuperAdmin && !assertTenantOwnership(targetUser.tenantId, auth.tenantId))) {
+      return fail("User not found", 404);
+    }
     const body = await req.json();
 
     if (id === auth.userId && body.role && body.role !== "ADMIN") {

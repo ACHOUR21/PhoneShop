@@ -4,6 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { assertBranchAccess, calculateRepairPricing } from "@/lib/repair-lifecycle";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { repairPartSchema } from "@/lib/validators";
 
 async function syncRepairCostFromParts(tx: typeof prisma, repairId: string) {
@@ -30,7 +31,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const repair = await prisma.repair.findUnique({ where: { id } });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بتعديل طلبات هذا الفرع", 403);
     }
@@ -51,7 +54,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       if (productId) {
         const product = await tx.product.findUnique({ where: { id: productId } });
-        if (!product) throw new Error("PRODUCT_NOT_FOUND");
+        if (!product || !assertTenantOwnership(product.tenantId, auth.tenantId)) {
+          throw new Error("PRODUCT_NOT_FOUND");
+        }
         resolvedName = name || product.name;
         resolvedSku = sku || product.sku;
         resolvedCost = unitCost || product.costPrice;
@@ -109,6 +114,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: issueNow ? "repair.part_issued" : "repair.part_planned",
       entity: "repair",
       entityId: id,
@@ -119,6 +125,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const lp = lowStockProduct as { id: string; name: string; quantity: number; minQuantity: number };
       await prisma.notification.create({
         data: {
+          tenantId: auth.tenantId,
           title: `مخزون منخفض: ${lp.name}`,
           message: `المتبقي ${lp.quantity} فقط (الحد الأدنى ${lp.minQuantity})`,
           type: "stock",
@@ -154,7 +161,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const repair = await prisma.repair.findUnique({ where: { id } });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بتعديل طلبات هذا الفرع", 403);
     }
@@ -178,7 +187,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
         if (part.productId) {
           const product = await tx.product.findUnique({ where: { id: part.productId } });
-          if (!product) throw new Error("PRODUCT_NOT_FOUND");
+          if (!product || !assertTenantOwnership(product.tenantId, auth.tenantId)) {
+            throw new Error("PRODUCT_NOT_FOUND");
+          }
           if (product.quantity < part.quantity) {
             throw new Error(`INSUFFICIENT_STOCK:${product.quantity}`);
           }
@@ -210,7 +221,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
         if (part.productId) {
           const product = await tx.product.findUnique({ where: { id: part.productId } });
-          if (product) {
+          if (product && assertTenantOwnership(product.tenantId, auth.tenantId)) {
             const beforeQty = product.quantity;
             const afterQty = beforeQty + part.quantity;
             await tx.product.update({ where: { id: part.productId }, data: { quantity: afterQty } });
@@ -240,6 +251,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: action === "issue" ? "repair.part_issued" : "repair.part_returned",
       entity: "repair",
       entityId: id,
@@ -267,6 +279,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (isAuthResponse(auth)) return auth;
 
   const { id } = await params;
+  const repairHeader = await prisma.repair.findUnique({ where: { id } });
+  if (!repairHeader || !assertTenantOwnership(repairHeader.tenantId, auth.tenantId)) {
+    return fail("ملف الإصلاح غير موجود", 404);
+  }
+  if (!(await assertBranchAccess(auth, repairHeader.branch))) {
+    return fail("غير مصرح لك بتعديل طلبات هذا الفرع", 403);
+  }
+
   const { searchParams } = new URL(req.url);
   const partId = searchParams.get("partId");
   if (!partId) return fail("partId required", 422);
@@ -281,7 +301,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
         // Document reverse stock movement and mark RETURNED instead of deleting issued history
         if (part.productId) {
           const product = await tx.product.findUnique({ where: { id: part.productId } });
-          if (product) {
+          if (product && assertTenantOwnership(product.tenantId, auth.tenantId)) {
             const beforeQty = product.quantity;
             const afterQty = beforeQty + part.quantity;
             await tx.product.update({ where: { id: part.productId }, data: { quantity: afterQty } });

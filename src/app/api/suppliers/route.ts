@@ -12,16 +12,15 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 50));
 
-  const where = search
-    ? {
-        OR: [
-          { name: { contains: search } },
-          { phone: { contains: search } },
-          { email: { contains: search } },
-          { city: { contains: search } },
-        ],
-      }
-    : {};
+  const where: Record<string, unknown> = { tenantId: auth.tenantId };
+  if (search) {
+    where.OR = [
+      { name: { contains: search } },
+      { phone: { contains: search } },
+      { email: { contains: search } },
+      { city: { contains: search } },
+    ];
+  }
 
   const [total, suppliers] = await Promise.all([
     prisma.supplier.count({ where }),
@@ -48,6 +47,7 @@ export async function POST(req: NextRequest) {
 
     const supplier = await prisma.supplier.create({
       data: {
+        tenantId: auth.tenantId,
         name: parsed.data.name,
         phone: parsed.data.phone || null,
         email: parsed.data.email || null,

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { generateTicketNumber } from "@/lib/utils";
 
 const stocktakeSchema = z.object({
@@ -53,7 +54,7 @@ export async function POST(req: NextRequest) {
 
       for (const [productId, countedQty] of byId.entries()) {
         const product = await tx.product.findUnique({ where: { id: productId } });
-        if (!product) continue;
+        if (!product || !assertTenantOwnership(product.tenantId, auth.tenantId)) continue;
 
         const beforeQty = Number(product.quantity) || 0;
         if (countedQty === beforeQty) continue;

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { assertBranchAccess, calculateRepairPricing } from "@/lib/repair-lifecycle";
 import { getSetting } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { repairStatusSchema, validateStatusTransition } from "@/lib/validators";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -28,7 +29,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         payments: true,
       },
     });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
 
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بتعديل طلبات هذا الفرع", 403);
@@ -110,6 +113,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.status_changed",
       entity: "repair",
       entityId: id,
@@ -124,6 +128,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await prisma.notification.create({
       data: {
+        tenantId: auth.tenantId,
         title: `تحديث حالة ${repair.ticketNumber} → ${toStatus}`,
         message: `${repair.customer.name} — ${repair.brand} ${repair.model}`,
         type: toStatus === "READY" ? "success" : toStatus === "RE_REPAIR" ? "warning" : "repair",

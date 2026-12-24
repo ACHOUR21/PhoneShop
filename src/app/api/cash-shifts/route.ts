@@ -22,13 +22,14 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   if (searchParams.get("active") === "1") {
     const open = await prisma.cashShift.findFirst({
-      where: { userId: auth.userId, status: "OPEN" },
+      where: { tenantId: auth.tenantId, userId: auth.userId, status: "OPEN" },
       orderBy: { openedAt: "desc" },
     });
     return ok({ activeShift: open ? await enrichActiveShift(open) : null });
   }
 
   const shifts = await prisma.cashShift.findMany({
+    where: { tenantId: auth.tenantId },
     include: { user: { select: { name: true } } },
     orderBy: { openedAt: "desc" },
     take: 30,
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const existing = await prisma.cashShift.findFirst({
-      where: { userId: auth.userId, status: "OPEN" },
+      where: { tenantId: auth.tenantId, userId: auth.userId, status: "OPEN" },
     });
     if (existing) return fail("You already have an open cash shift", 409);
 
@@ -50,6 +51,7 @@ export async function POST(req: NextRequest) {
     const openingCash = Math.max(0, Number(body?.openingCash) || 0);
     const shift = await prisma.cashShift.create({
       data: {
+        tenantId: auth.tenantId,
         userId: auth.userId,
         status: "OPEN",
         openingCash,

@@ -4,6 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { calculateShiftMetrics } from "@/lib/cash-shift";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("sales.view");
@@ -14,7 +15,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     where: { id },
     include: { user: { select: { id: true, name: true, email: true } } },
   });
-  if (!shift) return fail("Shift not found", 404);
+  if (!shift || !assertTenantOwnership(shift.tenantId, auth.tenantId)) {
+    return fail("Shift not found", 404);
+  }
 
   const metrics = await calculateShiftMetrics({
     id: String(shift.id),
@@ -48,7 +51,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const shift = await prisma.cashShift.findUnique({ where: { id } });
-    if (!shift) return fail("Shift not found", 404);
+    if (!shift || !assertTenantOwnership(shift.tenantId, auth.tenantId)) {
+      return fail("Shift not found", 404);
+    }
     if (shift.status === "CLOSED") return fail("Shift already closed", 400);
     if (shift.userId !== auth.userId && auth.role !== "ADMIN" && auth.role !== "MANAGER") {
       return fail("Forbidden", 403);

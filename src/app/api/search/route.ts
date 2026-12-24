@@ -15,9 +15,10 @@ export async function GET(req: NextRequest) {
   }
 
   const userBranch = await getUserBranch(auth.userId);
-  const branchFilter = userBranch ? { branch: userBranch } : {};
+  const tenantFilter = { tenantId: auth.tenantId };
+  const branchFilter = userBranch ? { ...tenantFilter, branch: userBranch } : tenantFilter;
 
-  const [repairs, customers, products, sales, serials, tradeIns, suppliers] = await Promise.all([
+  const [repairs, customers, products, sales, serialsRaw, tradeIns, suppliers] = await Promise.all([
     hasPermission(auth.role, "repairs.view")
       ? prisma.repair.findMany({
           where: {
@@ -40,6 +41,7 @@ export async function GET(req: NextRequest) {
     hasPermission(auth.role, "customers.view")
       ? prisma.customer.findMany({
           where: {
+            ...tenantFilter,
             OR: [
               { name: { contains: q } },
               { phone: { contains: q } },
@@ -54,6 +56,7 @@ export async function GET(req: NextRequest) {
     hasPermission(auth.role, "inventory.view")
       ? prisma.product.findMany({
           where: {
+            ...tenantFilter,
             OR: [{ name: { contains: q } }, { sku: { contains: q } }, { brand: { contains: q } }],
           },
           orderBy: { updatedAt: "desc" },
@@ -63,6 +66,7 @@ export async function GET(req: NextRequest) {
     hasPermission(auth.role, "sales.view")
       ? prisma.sale.findMany({
           where: {
+            ...tenantFilter,
             OR: [{ invoiceNumber: { contains: q } }, { customer: { name: { contains: q } } }],
           },
           include: { customer: { select: { name: true } } },
@@ -74,15 +78,16 @@ export async function GET(req: NextRequest) {
       ? prisma.serializedItem.findMany({
           where: { imei: { contains: q } },
           include: {
-            product: { select: { id: true, name: true, sku: true } },
+            product: { select: { id: true, tenantId: true, name: true, sku: true } },
             sale: { select: { invoiceNumber: true, createdAt: true } },
           },
-          take: 5,
+          take: 10,
         })
       : [],
     hasPermission(auth.role, "inventory.view")
       ? prisma.tradeIn.findMany({
           where: {
+            ...tenantFilter,
             OR: [
               { referenceNumber: { contains: q } },
               { imei: { contains: q } },
@@ -99,6 +104,7 @@ export async function GET(req: NextRequest) {
     hasPermission(auth.role, "purchasing.view")
       ? prisma.supplier.findMany({
           where: {
+            ...tenantFilter,
             OR: [{ name: { contains: q } }, { phone: { contains: q } }, { city: { contains: q } }],
           },
           orderBy: { name: "asc" },
@@ -106,6 +112,10 @@ export async function GET(req: NextRequest) {
         })
       : [],
   ]);
+
+  const serials = (serialsRaw as { product?: { tenantId?: string } | null }[])
+    .filter((s) => (s.product?.tenantId || "default-tenant") === auth.tenantId)
+    .slice(0, 5);
 
   return ok({ repairs, customers, products, sales, serials, tradeIns, suppliers });
 }

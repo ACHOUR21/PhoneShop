@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit")) || 20));
 
-  const where: Record<string, unknown> = {};
+  const where: Record<string, unknown> = { tenantId: auth.tenantId };
   if (status) where.status = status;
   if (search) {
     where.OR = [
@@ -56,6 +56,7 @@ export async function POST(req: NextRequest) {
 
     const order = await prisma.purchaseOrder.create({
       data: {
+        tenantId: auth.tenantId,
         poNumber: generateTicketNumber("PO"),
         supplierId: supplierId || null,
         supplier,

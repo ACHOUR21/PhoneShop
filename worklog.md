@@ -193,3 +193,15 @@ Work Log:
 - Algerian Legal POS Invoice: Integrated official Algerian cash Timbre Fiscal (1% capped at 10,000 DZD) and Arabic/French DZD amount-in-words directly into printable POS receipts in /sales.
 - Offline Connection Resilience: Created OfflineBanner component (src/components/layout/offline-banner.tsx) mounted in DashboardShell for instant live offline detection; added 14 trilingual keys across ar/en/fr.
 - Verification: Verified 119/119 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build (67 routes) passing with 0 errors.
+---
+Task ID: v1.3-wave13
+Agent: Antigravity
+Task: Zero-Leak Multi-Tenant Security Hardening across Analytics, Exports, Backup, Collections, Notifications, Audit Logs & All By-ID / Nested Sub-Routes
+
+Work Log:
+- Analytics, Reports, Debts, Search & CSV Exports: Enforced strict tenantId scoping across /api/dashboard/stats, /api/reports/summary, /api/reports/repairs, /api/debts, /api/search, and all 8 modules of /api/export/[module].
+- Collections & Tenant-Scoped Backup v5: Enforced tenantId on GET/POST/DELETE across /api/suppliers, /api/purchase-orders, /api/cash-shifts, /api/services, /api/notifications, /api/notifications/send, and /api/backup (filtering parent & child tables strictly by tenantId and blocking cross-tenant overwrite on restore while preserving version 0.4.0 / schemaVersion 5).
+- By-ID & Nested Sub-Route Ownership Guards: Enforced assertTenantOwnership across /api/customers/[id], /api/products/[id] (plus adjust, serials, import, stocktake), /api/sales/[id], /api/expenses/[id], /api/suppliers/[id] (plus payments), /api/purchase-orders/[id], /api/trade-ins/[id], /api/cash-shifts/[id], /api/users/[id] (preventing cross-tenant account takeover), /api/serials/lookup, /api/uploads/repairs/[repairId]/[filename], and all 11 repair detail & lifecycle routes (/api/repairs/[id] and deliver/diagnoses/parts/payment/photos/quality-checks/quotes/status/tasks/warranty-claim).
+- Audit & Notification Isolation: Updated src/lib/audit.ts to record tenantId automatically and scoped /api/audit-logs to auth.tenantId (unless Super-Admin); stamped tenantId on every notification creation across repairs, sales, quotes, tracking approvals, and dashboard proactive alerts.
+- Cross-Tenant Penetration Tests: Added comprehensive zero-leak penetration test suite in src/__tests__/saas-platform.test.ts verifying 0 cross-tenant leaks across analytics, search, CSV exports, JSON backup, notifications, audit logs, and 12 direct By-ID attack vectors (all blocked with 404).
+- Verification: Verified 120/120 Vitest tests (10/10 files), prisma validate, tsc --noEmit, eslint, and next build (67 routes) passing with 0 errors.

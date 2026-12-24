@@ -3,6 +3,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { deleteRepairPhotoFile, saveRepairPhotoFromDataUrl } from "@/lib/photo-storage";
 import { prisma } from "@/lib/prisma";
 import { assertBranchAccess } from "@/lib/repair-lifecycle";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 const VALID_STAGES = new Set(["INTAKE", "DIAGNOSIS", "WORK", "AFTER"]);
 
@@ -13,7 +14,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const repair = await prisma.repair.findUnique({ where: { id } });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
     }
@@ -52,6 +55,14 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (isAuthResponse(auth)) return auth;
 
   const { id } = await params;
+  const repair = await prisma.repair.findUnique({ where: { id } });
+  if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+    return fail("ملف الإصلاح غير موجود", 404);
+  }
+  if (!(await assertBranchAccess(auth, repair.branch))) {
+    return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
+  }
+
   const { searchParams } = new URL(req.url);
   const photoId = searchParams.get("photoId");
   if (!photoId) return fail("photoId required", 422);

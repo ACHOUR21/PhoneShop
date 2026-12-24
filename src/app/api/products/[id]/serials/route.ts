@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { serializedItemSchema } from "@/lib/validators";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -8,6 +9,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
   if (isAuthResponse(auth)) return auth;
 
   const { id } = await params;
+  const product = await prisma.product.findUnique({ where: { id } });
+  if (!product || !assertTenantOwnership(product.tenantId, auth.tenantId)) {
+    return fail("Product not found", 404);
+  }
   const serials = await prisma.serializedItem.findMany({
     where: { productId: id },
     include: { sale: { select: { invoiceNumber: true, createdAt: true } } },
@@ -23,7 +28,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const product = await prisma.product.findUnique({ where: { id } });
-    if (!product) return fail("Product not found", 404);
+    if (!product || !assertTenantOwnership(product.tenantId, auth.tenantId)) {
+      return fail("Product not found", 404);
+    }
 
     const body = await req.json();
     const parsed = serializedItemSchema.safeParse(body);
@@ -52,6 +59,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (isAuthResponse(auth)) return auth;
 
   const { id } = await params;
+  const product = await prisma.product.findUnique({ where: { id } });
+  if (!product || !assertTenantOwnership(product.tenantId, auth.tenantId)) {
+    return fail("Product not found", 404);
+  }
   const { searchParams } = new URL(req.url);
   const serialId = searchParams.get("serialId");
   if (!serialId) return fail("serialId required", 422);

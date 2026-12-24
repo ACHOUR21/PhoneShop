@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { assertBranchAccess } from "@/lib/repair-lifecycle";
 import { getSetting } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { repairQuoteSchema } from "@/lib/validators";
 
 // Create a new versioned quote (if price changed after approval, forces a fresh version requiring new approval)
@@ -18,7 +19,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       where: { id },
       include: { quotes: { orderBy: { version: "desc" } }, customer: true },
     });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
     }
@@ -107,6 +110,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.quote_created",
       entity: "repair",
       entityId: id,
@@ -128,7 +132,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const repair = await prisma.repair.findUnique({ where: { id }, include: { customer: true } });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
     }
@@ -209,6 +215,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: `repair.quote_${decision.toLowerCase()}`,
       entity: "repair",
       entityId: id,
@@ -218,6 +225,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (decision === "APPROVED" || decision === "REJECTED") {
       await prisma.notification.create({
         data: {
+          tenantId: auth.tenantId,
           title:
             decision === "APPROVED"
               ? `موافقة الزبون على عرض السعر ${repair.ticketNumber}`

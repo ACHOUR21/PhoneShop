@@ -4,6 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { assertBranchAccess } from "@/lib/repair-lifecycle";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { repairQualityCheckBatchSchema } from "@/lib/validators";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -13,7 +14,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const repair = await prisma.repair.findUnique({ where: { id }, include: { customer: true } });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
     }
@@ -103,6 +106,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.quality_checked",
       entity: "repair",
       entityId: id,
@@ -117,6 +121,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     if (result.repair.status === "READY") {
       await prisma.notification.create({
         data: {
+          tenantId: auth.tenantId,
           title: `الجهاز جاهز للتسليم ${repair.ticketNumber}`,
           message: `${repair.customer.name} — ${repair.brand} ${repair.model}`,
           type: "success",

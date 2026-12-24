@@ -7,10 +7,11 @@ export async function GET() {
   if (isAuthResponse(auth)) return auth;
 
   const userBranch = await getUserBranch(auth.userId);
-  const branchFilter = userBranch ? { branch: userBranch } : {};
+  const tenantFilter = { tenantId: auth.tenantId };
+  const branchFilter = userBranch ? { ...tenantFilter, branch: userBranch } : tenantFilter;
 
   const [customers, repairs, sales] = await Promise.all([
-    prisma.customer.findMany({ orderBy: { name: "asc" } }),
+    prisma.customer.findMany({ where: tenantFilter, orderBy: { name: "asc" } }),
     prisma.repair.findMany({
       where: {
         ...branchFilter,
@@ -18,7 +19,7 @@ export async function GET() {
       },
       include: { parts: true, payments: true },
     }),
-    prisma.sale.findMany({ where: { status: { in: ["COMPLETED", "PENDING"] } } }),
+    prisma.sale.findMany({ where: { ...tenantFilter, status: { in: ["COMPLETED", "PENDING"] } } }),
   ]);
 
   const map = new Map<

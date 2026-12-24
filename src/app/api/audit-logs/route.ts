@@ -17,6 +17,9 @@ export async function GET(req: NextRequest) {
   const format = (searchParams.get("format") ?? "").trim();
 
   const where: Record<string, unknown> = {};
+  if (!auth.isSuperAdmin) {
+    where.tenantId = auth.tenantId;
+  }
   if (entity) where.entity = entity;
   if (search) {
     where.OR = [

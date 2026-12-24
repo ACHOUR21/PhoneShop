@@ -3,6 +3,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("sales.view");
@@ -18,7 +19,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       serializedItems: true,
     },
   });
-  if (!sale) return fail("Sale not found", 404);
+  if (!sale || !assertTenantOwnership(sale.tenantId, auth.tenantId)) {
+    return fail("Sale not found", 404);
+  }
   const shop = await getShopSettings();
   return ok({ sale, shop });
 }
@@ -39,7 +42,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     try {
       const updated = await prisma.$transaction(async (tx) => {
         const sale = await tx.sale.findUnique({ where: { id }, include: { items: true } });
-        if (!sale) throw new Error("NOT_FOUND");
+        if (!sale || !assertTenantOwnership(sale.tenantId, auth.tenantId)) throw new Error("NOT_FOUND");
         if (sale.status === "REFUNDED" || sale.status === "CANCELLED") {
           throw new Error("ALREADY_REVERSED");
         }
@@ -92,6 +95,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
       await logAudit({
         userId: auth.userId,
+        tenantId: auth.tenantId,
         action: `sale.${action}`,
         entity: "sale",
         entityId: id,
@@ -117,7 +121,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (amount <= 0) return fail("Payment amount must be greater than 0", 422);
 
     const sale = await prisma.sale.findUnique({ where: { id } });
-    if (!sale) return fail("Sale not found", 404);
+    if (!sale || !assertTenantOwnership(sale.tenantId, auth.tenantId)) {
+      return fail("Sale not found", 404);
+    }
     const nextPaid = Number(sale.amountPaid) + amount;
     const nextStatus = nextPaid >= Number(sale.total) ? "COMPLETED" : "PENDING";
 

@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { assertBranchAccess } from "@/lib/repair-lifecycle";
 import { getSetting } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { generateTicketNumber } from "@/lib/utils";
 
 const claimSchema = z.object({
@@ -29,7 +30,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const { id } = await params;
     const repair = await prisma.repair.findUnique({ where: { id } });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
     }
@@ -69,6 +72,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.warranty_inspected",
       entity: "repair",
       entityId: id,
@@ -101,7 +105,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         warranties: { orderBy: { createdAt: "desc" } },
       },
     });
-    if (!orig) return fail("ملف الإصلاح الأصلي غير موجود", 404);
+    if (!orig || !assertTenantOwnership(orig.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح الأصلي غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, orig.branch))) {
       return fail("غير مصرح لك بالوصول إلى هذا الفرع", 403);
     }
@@ -145,6 +151,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
       const created = await tx.repair.create({
         data: {
+          tenantId: auth.tenantId,
           ticketNumber: claimTicket,
           branch: orig.branch || "Main",
           createdById: auth.userId,
@@ -201,6 +208,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.warranty_claim",
       entity: "repair",
       entityId: claim.id,
@@ -216,6 +224,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await prisma.notification.create({
       data: {
+        tenantId: auth.tenantId,
         title: `طلب ضمان / إعادة إصلاح ${claim.ticketNumber}`,
         message: `${orig.customer.name} — ${orig.brand} ${orig.model} (${orig.ticketNumber})`,
         type: "warning",

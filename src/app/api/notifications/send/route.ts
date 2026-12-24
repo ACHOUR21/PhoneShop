@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     if (!title || !message) return fail("title and message are required", 422);
 
     const notification = await prisma.notification.create({
-      data: { title: String(title), message: String(message), type: String(type), userId, link },
+      data: { tenantId: auth.tenantId, title: String(title), message: String(message), type: String(type), userId, link },
     });
 
     const delivered = broadcast({

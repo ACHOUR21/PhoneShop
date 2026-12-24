@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { stockAdjustmentSchema } from "@/lib/validators";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -16,7 +17,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     const { delta, reason } = parsed.data;
     const existing = await prisma.product.findUnique({ where: { id } });
-    if (!existing) return fail("Product not found", 404);
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Product not found", 404);
+    }
 
     const afterQty = existing.quantity + delta;
     if (afterQty < 0) return fail(`Insufficient stock (current: ${existing.quantity})`, 422);

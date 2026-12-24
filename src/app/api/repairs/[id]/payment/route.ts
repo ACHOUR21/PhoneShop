@@ -6,6 +6,7 @@ import { hasAnyPermission } from "@/lib/rbac";
 import { assertBranchAccess, calculateRepairPricing } from "@/lib/repair-lifecycle";
 import { getShopSettings } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { generateTicketNumber } from "@/lib/utils";
 import { repairPaymentSchema } from "@/lib/validators";
 
@@ -22,7 +23,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       where: { id },
       include: { customer: true, parts: true, payments: true },
     });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بتسجيل دفعات لهذا الفرع", 403);
     }
@@ -76,6 +79,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.payment",
       entity: "repair",
       entityId: id,
@@ -92,6 +96,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
     await prisma.notification.create({
       data: {
+        tenantId: auth.tenantId,
         title: `دفعة صيانة ${repair.ticketNumber}`,
         message: `${referenceNumber} — ${amount} (${paymentMethod})`,
         type: "success",

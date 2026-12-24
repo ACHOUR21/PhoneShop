@@ -5,6 +5,7 @@ import { logAudit } from "@/lib/audit";
 import { PAYMENT_METHODS } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 const paymentSchema = z.object({
   amount: z.coerce.number().min(0.01, "Amount must be greater than 0"),
@@ -19,7 +20,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   const { id } = await params;
   const supplier = await prisma.supplier.findUnique({ where: { id } });
-  if (!supplier) return fail("Supplier not found", 404);
+  if (!supplier || !assertTenantOwnership(supplier.tenantId, auth.tenantId)) {
+    return fail("Supplier not found", 404);
+  }
 
   const [payments, purchaseOrders, shop] = await Promise.all([
     prisma.supplierPayment.findMany({
@@ -29,7 +32,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       take: 50,
     }),
     prisma.purchaseOrder.findMany({
-      where: { supplierId: id },
+      where: { tenantId: auth.tenantId, supplierId: id },
       orderBy: { createdAt: "desc" },
       take: 50,
     }),
@@ -46,7 +49,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   try {
     const { id } = await params;
     const supplier = await prisma.supplier.findUnique({ where: { id } });
-    if (!supplier) return fail("Supplier not found", 404);
+    if (!supplier || !assertTenantOwnership(supplier.tenantId, auth.tenantId)) {
+      return fail("Supplier not found", 404);
+    }
 
     const body = await req.json();
     const parsed = paymentSchema.safeParse(body);

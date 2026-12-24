@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("customers.view");
@@ -15,12 +16,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       sales: { orderBy: { createdAt: "desc" }, take: 50 },
     },
   });
-  if (!customer) return fail("Customer not found", 404);
+  if (!customer || !assertTenantOwnership(customer.tenantId, auth.tenantId)) {
+    return fail("Customer not found", 404);
+  }
 
   const [tradeIns, shop] = await Promise.all([
     customer.phone
       ? prisma.tradeIn.findMany({
-          where: { sellerPhone: customer.phone },
+          where: { tenantId: auth.tenantId, sellerPhone: customer.phone },
           orderBy: { createdAt: "desc" },
           take: 25,
         })
@@ -77,6 +80,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
+    const existing = await prisma.customer.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Customer not found", 404);
+    }
     const body = await req.json();
     const allowed = ["name", "phone", "secondaryPhone", "email", "address", "city", "notes"] as const;
     const data: Record<string, unknown> = {};
@@ -96,6 +103,10 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
+    const existing = await prisma.customer.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Customer not found", 404);
+    }
     await prisma.customer.delete({ where: { id } });
     return ok({ deleted: true });
   } catch {

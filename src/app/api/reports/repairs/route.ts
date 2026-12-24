@@ -24,6 +24,7 @@ export async function GET(req: NextRequest) {
   const effectiveBranch = userBranch ?? (branchParam || null);
 
   const where: Record<string, unknown> = {
+    tenantId: auth.tenantId,
     createdAt: { gte: fromDate, lte: toDate },
   };
   if (effectiveBranch) where.branch = effectiveBranch;

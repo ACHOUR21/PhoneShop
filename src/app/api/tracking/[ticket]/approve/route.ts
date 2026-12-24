@@ -76,6 +76,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tic
 
     await prisma.notification.create({
       data: {
+        tenantId: repair.tenantId ?? "default-tenant",
         title,
         message,
         type: decision === "APPROVED" ? "success" : "warning",

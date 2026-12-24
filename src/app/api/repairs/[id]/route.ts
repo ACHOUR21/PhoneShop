@@ -74,7 +74,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       where: { id },
       include: { parts: true, payments: true },
     });
-    if (!existing) return fail("ملف الإصلاح غير موجود", 404);
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
 
     if (!(await assertBranchAccess(auth, existing.branch))) {
       return fail("غير مصرح لك بتعديل طلبات هذا الفرع", 403);
@@ -152,6 +154,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (data.assignedToId && data.assignedToId !== existing.assignedToId) {
       await prisma.notification.create({
         data: {
+          tenantId: auth.tenantId,
           userId: String(data.assignedToId),
           title: `تم إسناد طلب إصلاح ${existing.ticketNumber}`,
           message: `${repair.brand} ${repair.model}`,
@@ -171,6 +174,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.updated",
       entity: "repair",
       entityId: id,
@@ -191,13 +195,16 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   try {
     const { id } = await params;
     const existing = await prisma.repair.findUnique({ where: { id } });
-    if (!existing) return fail("ملف الإصلاح غير موجود", 404);
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, existing.branch))) {
       return fail("غير مصرح لك بحذف طلبات هذا الفرع", 403);
     }
     const deleted = await prisma.repair.delete({ where: { id } });
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "repair.deleted",
       entity: "repair",
       entityId: id,

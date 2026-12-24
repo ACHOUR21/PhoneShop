@@ -264,6 +264,7 @@ export async function POST(req: NextRequest) {
 
     await prisma.notification.create({
       data: {
+        tenantId: auth.tenantId,
         title: `إصلاح جديد ${repair.ticketNumber}`,
         message: `${repair.customer.name} — ${repair.brand} ${repair.model}`,
         type: "repair",
@@ -281,6 +282,7 @@ export async function POST(req: NextRequest) {
     if (repair.assignedToId) {
       await prisma.notification.create({
         data: {
+          tenantId: auth.tenantId,
           userId: repair.assignedToId,
           title: `تم إسناد طلب إصلاح ${repair.ticketNumber}`,
           message: `${repair.brand} ${repair.model} — ${repair.issue.slice(0, 80)}`,

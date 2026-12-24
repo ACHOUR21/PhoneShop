@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("expenses.manage");
@@ -8,6 +9,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
+    const existing = await prisma.expense.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Expense not found", 404);
+    }
     const body = await req.json();
     const data: Record<string, unknown> = {};
     if (body.title !== undefined) data.title = String(body.title);
@@ -30,6 +35,10 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
+    const existing = await prisma.expense.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Expense not found", 404);
+    }
     await prisma.expense.delete({ where: { id } });
     return ok({ deleted: true });
   } catch {

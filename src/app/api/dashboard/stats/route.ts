@@ -12,13 +12,14 @@ const CLOSED_REPAIR_STATUSES = ["DELIVERED", "CANCELLED", "UNREPAIRABLE"];
 
 // Deduplicated 24h proactive workshop alerts for overdue repairs and expiring warranties
 async function syncProactiveWorkshopAlerts(
+  tenantId: string,
   overdueRepairs: { id: string; ticketNumber: string; brand: string; model: string }[],
   expiringWarranties: { id: string; repairId: string; endsAt: Date; repair?: { ticketNumber?: string; brand?: string; model?: string } | null }[],
 ) {
   try {
     const since24h = new Date(Date.now() - 24 * 3600 * 1000);
     const recent = await prisma.notification.findMany({
-      where: { createdAt: { gte: since24h } },
+      where: { tenantId, createdAt: { gte: since24h } },
       select: { title: true, link: true },
       take: 200,
     });
@@ -30,6 +31,7 @@ async function syncProactiveWorkshopAlerts(
       if (!seen.has(`${title}|${link}`)) {
         await prisma.notification.create({
           data: {
+            tenantId,
             title,
             message: `${r.brand} ${r.model} تجاوز التاريخ المتوقع للإنجاز`,
             type: "warning",
@@ -47,6 +49,7 @@ async function syncProactiveWorkshopAlerts(
       if (!seen.has(`${title}|${link}`)) {
         await prisma.notification.create({
           data: {
+            tenantId,
             title,
             message: `${w.repair?.brand ?? ""} ${w.repair?.model ?? ""} — ينتهي الضمان في ${new Date(w.endsAt).toISOString().slice(0, 10)}`.trim(),
             type: "info",
@@ -66,7 +69,8 @@ export async function GET() {
   if (isAuthResponse(auth)) return auth;
 
   const userBranch = await getUserBranch(auth.userId);
-  const branchFilter = userBranch ? { branch: userBranch } : {};
+  const tenantFilter = { tenantId: auth.tenantId };
+  const branchFilter = userBranch ? { ...tenantFilter, branch: userBranch } : tenantFilter;
 
   const now = new Date();
   const in7Days = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
@@ -89,19 +93,19 @@ export async function GET() {
     salesWeek,
   ] = await Promise.all([
     prisma.sale.findMany({
-      where: { createdAt: { gte: monthStart }, status: { in: ["COMPLETED", "PENDING"] } },
+      where: { ...tenantFilter, createdAt: { gte: monthStart }, status: { in: ["COMPLETED", "PENDING"] } },
       include: { items: { include: { product: { select: { costPrice: true } } } } },
     }),
-    prisma.sale.aggregate({ _sum: { total: true }, where: { createdAt: { gte: todayStart }, status: { in: ["COMPLETED", "PENDING"] } } }),
+    prisma.sale.aggregate({ _sum: { total: true }, where: { ...tenantFilter, createdAt: { gte: todayStart }, status: { in: ["COMPLETED", "PENDING"] } } }),
     prisma.repair.findMany({
       where: { ...branchFilter, createdAt: { gte: monthStart }, status: { not: "CANCELLED" } },
       include: { parts: true },
     }),
-    prisma.expense.aggregate({ _sum: { amount: true }, where: { date: { gte: monthStart } } }),
+    prisma.expense.aggregate({ _sum: { amount: true }, where: { ...tenantFilter, date: { gte: monthStart } } }),
     prisma.repair.count({ where: { ...branchFilter, status: { notIn: CLOSED_REPAIR_STATUSES } } }),
     prisma.repair.count({ where: { ...branchFilter, status: "READY" } }),
-    prisma.customer.count(),
-    prisma.product.findMany({ select: { id: true, sku: true, name: true, quantity: true, minQuantity: true } }),
+    prisma.customer.count({ where: tenantFilter }),
+    prisma.product.findMany({ where: tenantFilter, select: { id: true, sku: true, name: true, quantity: true, minQuantity: true } }),
     prisma.repair.groupBy({ by: ["status"], where: branchFilter, _count: { status: true } }),
     prisma.repair.findMany({
       where: branchFilter,
@@ -110,12 +114,13 @@ export async function GET() {
       select: { id: true, ticketNumber: true, brand: true, model: true, status: true },
     }),
     prisma.sale.findMany({
+      where: tenantFilter,
       orderBy: { createdAt: "desc" },
       take: 5,
       select: { id: true, invoiceNumber: true, total: true, createdAt: true },
     }),
     prisma.sale.findMany({
-      where: { createdAt: { gte: weekStart }, status: { in: ["COMPLETED", "PENDING"] } },
+      where: { ...tenantFilter, createdAt: { gte: weekStart }, status: { in: ["COMPLETED", "PENDING"] } },
       select: { total: true, createdAt: true },
     }),
   ]);
@@ -162,6 +167,7 @@ export async function GET() {
         repair: {
           select: {
             id: true,
+            tenantId: true,
             ticketNumber: true,
             brand: true,
             model: true,
@@ -171,9 +177,9 @@ export async function GET() {
         },
       },
       orderBy: { endsAt: "asc" },
-      take: 10,
+      take: 15,
     }),
-    prisma.supplier.aggregate({ _sum: { balance: true } }),
+    prisma.supplier.aggregate({ where: tenantFilter, _sum: { balance: true } }),
   ]);
 
   const expiringWarranties = (
@@ -182,14 +188,15 @@ export async function GET() {
       repairId: string;
       warrantyDays: number;
       endsAt: Date;
-      repair?: { id?: string; ticketNumber?: string; brand?: string; model?: string; branch?: string; customer?: { name: string; phone: string } | null } | null;
+      repair?: { id?: string; tenantId?: string; ticketNumber?: string; brand?: string; model?: string; branch?: string; customer?: { name: string; phone: string } | null } | null;
     }[]
   )
-    .filter((w) => !userBranch || (w.repair?.branch || "Main") === userBranch)
+    .filter((w) => (w.repair?.tenantId || "default-tenant") === auth.tenantId && (!userBranch || (w.repair?.branch || "Main") === userBranch))
     .slice(0, 5);
 
   // Trigger non-blocking 24h-deduplicated proactive notifications
   await syncProactiveWorkshopAlerts(
+    auth.tenantId,
     overdueRepairs as { id: string; ticketNumber: string; brand: string; model: string }[],
     expiringWarranties,
   );

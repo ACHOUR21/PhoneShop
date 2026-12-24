@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("inventory.view");
@@ -12,7 +13,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     where: { id },
     include: { createdBy: { select: { name: true } } },
   });
-  if (!tradeIn) return fail("Trade-in not found", 404);
+  if (!tradeIn || !assertTenantOwnership(tradeIn.tenantId, auth.tenantId)) {
+    return fail("Trade-in not found", 404);
+  }
   const shop = await getShopSettings();
   return ok({ tradeIn, shop });
 }
@@ -23,6 +26,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
   try {
     const { id } = await params;
+    const existing = await prisma.tradeIn.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Trade-in not found", 404);
+    }
     const body = await req.json();
     const data: Record<string, unknown> = {};
     if (body.status && ["IN_STOCK", "SOLD", "RETURNED"].includes(body.status)) data.status = body.status;
@@ -47,6 +54,10 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
+    const existing = await prisma.tradeIn.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Trade-in not found", 404);
+    }
     await prisma.tradeIn.delete({ where: { id } });
     return ok({ deleted: true });
   } catch {

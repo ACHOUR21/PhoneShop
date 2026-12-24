@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { assertTenantOwnership } from "@/lib/tenant";
 
 interface ReceiveEntry {
   itemId: string;
@@ -16,7 +17,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const { id } = await params;
     const body = await req.json();
     const order = await prisma.purchaseOrder.findUnique({ where: { id }, include: { items: true } });
-    if (!order) return fail("Order not found", 404);
+    if (!order || !assertTenantOwnership(order.tenantId, auth.tenantId)) {
+      return fail("Order not found", 404);
+    }
 
     if (order.status === "CANCELLED") {
       return fail("Cancelled purchase order cannot be modified", 400);
@@ -66,7 +69,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
           if (addToStock && it.productId) {
             const product = await tx.product.findUnique({ where: { id: it.productId } });
-            if (product) {
+            if (product && assertTenantOwnership(product.tenantId, auth.tenantId)) {
               const beforeQty = Number(product.quantity) || 0;
               const afterQty = beforeQty + delta;
               const newCost =
@@ -120,6 +123,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "po.updated",
       entity: "purchaseOrder",
       entityId: id,
@@ -139,9 +143,14 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
 
   try {
     const { id } = await params;
+    const existing = await prisma.purchaseOrder.findUnique({ where: { id } });
+    if (!existing || !assertTenantOwnership(existing.tenantId, auth.tenantId)) {
+      return fail("Order not found", 404);
+    }
     const deleted = await prisma.purchaseOrder.delete({ where: { id } });
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "po.deleted",
       entity: "purchaseOrder",
       entityId: id,

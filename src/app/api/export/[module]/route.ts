@@ -21,16 +21,17 @@ async function fetchModule(
   from: string | null,
   to: string | null,
   userBranch: string | null,
+  tenantId: string,
 ): Promise<Record<string, unknown>[]> {
   const range = buildDateRange(from, to);
 
   switch (module) {
     case "repairs": {
-      const where: Record<string, unknown> = {};
+      const where: Record<string, unknown> = { tenantId };
       if (range) where.createdAt = range;
       if (userBranch) where.branch = userBranch;
       const rows = await prisma.repair.findMany({
-        where: Object.keys(where).length > 0 ? where : undefined,
+        where,
         include: { customer: { select: { name: true, phone: true, secondaryPhone: true } }, assignedTo: { select: { name: true } } },
         orderBy: { createdAt: "desc" },
         take: 5000,
@@ -66,7 +67,7 @@ async function fetchModule(
       }));
     }
     case "customers": {
-      const rows = await prisma.customer.findMany({ orderBy: { createdAt: "desc" }, take: 5000 });
+      const rows = await prisma.customer.findMany({ where: { tenantId }, orderBy: { createdAt: "desc" }, take: 5000 });
       return rows.map((c) => ({
         name: c.name,
         phone: c.phone,
@@ -79,7 +80,7 @@ async function fetchModule(
     }
     case "sales": {
       const rows = await prisma.sale.findMany({
-        where: range ? { createdAt: range } : undefined,
+        where: range ? { tenantId, createdAt: range } : { tenantId },
         include: { customer: { select: { name: true } }, cashier: { select: { name: true } } },
         orderBy: { createdAt: "desc" },
         take: 5000,
@@ -99,7 +100,7 @@ async function fetchModule(
       }));
     }
     case "products": {
-      const rows = await prisma.product.findMany({ orderBy: { name: "asc" }, take: 5000 });
+      const rows = await prisma.product.findMany({ where: { tenantId }, orderBy: { name: "asc" }, take: 5000 });
       return rows.map((p) => ({
         sku: p.sku,
         name: p.name,
@@ -113,7 +114,7 @@ async function fetchModule(
     }
     case "expenses": {
       const rows = await prisma.expense.findMany({
-        where: range ? { date: range } : undefined,
+        where: range ? { tenantId, date: range } : { tenantId },
         orderBy: { date: "desc" },
         take: 5000,
       });
@@ -127,7 +128,7 @@ async function fetchModule(
     }
     case "purchase-orders": {
       const rows = await prisma.purchaseOrder.findMany({
-        where: range ? { createdAt: range } : undefined,
+        where: range ? { tenantId, createdAt: range } : { tenantId },
         include: { items: true },
         orderBy: { createdAt: "desc" },
         take: 5000,
@@ -143,7 +144,7 @@ async function fetchModule(
     }
     case "trade-ins": {
       const rows = await prisma.tradeIn.findMany({
-        where: range ? { createdAt: range } : undefined,
+        where: range ? { tenantId, createdAt: range } : { tenantId },
         orderBy: { createdAt: "desc" },
         take: 5000,
       });
@@ -166,6 +167,7 @@ async function fetchModule(
     }
     case "suppliers": {
       const rows = await prisma.supplier.findMany({
+        where: { tenantId },
         orderBy: { name: "asc" },
         take: 5000,
       });
@@ -191,7 +193,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ modu
 
   const { searchParams } = new URL(req.url);
   const userBranch = await getUserBranch(auth.userId);
-  const rows = await fetchModule(module as ExportModule, searchParams.get("from"), searchParams.get("to"), userBranch);
+  const rows = await fetchModule(
+    module as ExportModule,
+    searchParams.get("from"),
+    searchParams.get("to"),
+    userBranch,
+    auth.tenantId,
+  );
   const csv = toCSV(rows);
   return new Response(csv, {
     headers: {

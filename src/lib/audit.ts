@@ -7,6 +7,7 @@ import { prisma } from "./prisma";
 
 export interface AuditEntry {
   userId?: string | null;
+  tenantId?: string | null;
   action: string;
   entity: string;
   entityId?: string | null;
@@ -16,8 +17,17 @@ export interface AuditEntry {
 
 export async function logAudit(entry: AuditEntry): Promise<void> {
   try {
+    let tenantId = entry.tenantId ?? null;
+    if (!tenantId && entry.userId) {
+      const user = await prisma.user.findUnique({
+        where: { id: entry.userId },
+        select: { tenantId: true },
+      });
+      tenantId = (user?.tenantId as string | undefined) ?? "default-tenant";
+    }
     await prisma.auditLog.create({
       data: {
+        tenantId: tenantId || "default-tenant",
         userId: entry.userId ?? null,
         action: entry.action,
         entity: entry.entity,

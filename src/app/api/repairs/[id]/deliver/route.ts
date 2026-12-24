@@ -6,6 +6,7 @@ import { hasAnyPermission } from "@/lib/rbac";
 import { assertBranchAccess, calculateRepairPricing } from "@/lib/repair-lifecycle";
 import { getSetting, getShopSettings } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { assertTenantOwnership } from "@/lib/tenant";
 import { repairDeliverySchema } from "@/lib/validators";
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -21,7 +22,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       where: { id },
       include: { customer: true, parts: true, payments: true, qualityChecks: true },
     });
-    if (!repair) return fail("ملف الإصلاح غير موجود", 404);
+    if (!repair || !assertTenantOwnership(repair.tenantId, auth.tenantId)) {
+      return fail("ملف الإصلاح غير موجود", 404);
+    }
     if (!(await assertBranchAccess(auth, repair.branch))) {
       return fail("غير مصرح لك بتسليم طلبات هذا الفرع", 403);
     }
