@@ -1,13 +1,23 @@
 import { isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { calculateRepairPricing, getUserBranch } from "@/lib/repair-lifecycle";
 
 export async function GET() {
   const auth = await requirePermissionApi("customers.view");
   if (isAuthResponse(auth)) return auth;
 
+  const userBranch = await getUserBranch(auth.userId);
+  const branchFilter = userBranch ? { branch: userBranch } : {};
+
   const [customers, repairs, sales] = await Promise.all([
     prisma.customer.findMany({ orderBy: { name: "asc" } }),
-    prisma.repair.findMany({ where: { status: { not: "CANCELLED" } } }),
+    prisma.repair.findMany({
+      where: {
+        ...branchFilter,
+        status: { notIn: ["CANCELLED", "UNREPAIRABLE", "REJECTED"] },
+      },
+      include: { parts: true, payments: true },
+    }),
     prisma.sale.findMany({ where: { status: { in: ["COMPLETED", "PENDING"] } } }),
   ]);
 
@@ -17,6 +27,7 @@ export async function GET() {
       customerId: string;
       name: string;
       phone: string;
+      secondaryPhone?: string | null;
       repairDue: number;
       salesDue: number;
       totalDue: number;
@@ -25,8 +36,11 @@ export async function GET() {
     }
   >();
 
-  const custById = new Map<string, { id: string; name: string; phone: string }>(
-    customers.map((c) => [String(c.id), { id: String(c.id), name: String(c.name), phone: String(c.phone ?? "") }])
+  const custById = new Map<string, { id: string; name: string; phone: string; secondaryPhone?: string | null }>(
+    customers.map((c) => [
+      String(c.id),
+      { id: String(c.id), name: String(c.name), phone: String(c.phone ?? ""), secondaryPhone: c.secondaryPhone ?? null },
+    ])
   );
 
   const touch = (customerId: string) => {
@@ -37,6 +51,7 @@ export async function GET() {
         customerId,
         name: c?.name ?? "Unknown",
         phone: c?.phone ?? "",
+        secondaryPhone: c?.secondaryPhone ?? null,
         repairDue: 0,
         salesDue: 0,
         totalDue: 0,
@@ -49,9 +64,8 @@ export async function GET() {
   };
 
   for (const r of repairs) {
-    const bill = Number(r.finalCost) || Number(r.estimatedCost) || 0;
-    const paid = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
-    const due = Math.max(0, bill - paid);
+    const pricing = calculateRepairPricing(r, r.parts ?? [], r.payments ?? []);
+    const due = pricing.remainingBalance;
     if (due > 0 && r.customerId) {
       const e = touch(r.customerId);
       e.repairDue += due;

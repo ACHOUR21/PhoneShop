@@ -1,7 +1,8 @@
 // ============================================================
 // PhoneShop Pro - Cash Shift Reconciliation Helper
 // Computes full cash drawer totals (POS sales, repair cash
-// payments, expenses, and cash trade-in payouts) for a shift.
+// payments from RepairPayment ledger, expenses, and cash
+// trade-in payouts) for a shift.
 // ============================================================
 
 import { prisma } from "@/lib/prisma";
@@ -31,9 +32,16 @@ export async function calculateShiftMetrics(shift: {
       : new Date(shift.closedAt)
     : new Date();
 
-  const [sales, repairPaymentLogs, expenses, tradeIns] = await Promise.all([
+  const [sales, repairCashPayments, repairPaymentLogs, expenses, tradeIns] = await Promise.all([
     prisma.sale.findMany({
       where: { shiftId: shift.id, status: { in: ["COMPLETED", "PENDING"] } },
+    }),
+    prisma.repairPayment.findMany({
+      where: {
+        receivedById: shift.userId,
+        paymentMethod: "cash",
+        paidAt: { gte: openedAt, lte: endAt },
+      },
     }),
     prisma.auditLog.findMany({
       where: {
@@ -67,15 +75,23 @@ export async function calculateShiftMetrics(shift: {
     else totalTransferSales += paid;
   }
 
+  // Prefer the authoritative RepairPayment ledger (covers both intake deposits and subsequent payments).
+  // Fall back to legacy auditLog entries only when no RepairPayment rows exist for the shift window.
   let totalRepairCash = 0;
-  for (const log of repairPaymentLogs) {
-    try {
-      const details = typeof log.details === "string" ? JSON.parse(log.details) : log.details;
-      if (details?.paymentMethod === "cash") {
-        totalRepairCash += Number(details.amount) || 0;
+  if (repairCashPayments.length > 0) {
+    for (const p of repairCashPayments) {
+      totalRepairCash += Number(p.amount) || 0;
+    }
+  } else {
+    for (const log of repairPaymentLogs) {
+      try {
+        const details = typeof log.details === "string" ? JSON.parse(log.details) : log.details;
+        if (details?.paymentMethod === "cash") {
+          totalRepairCash += Number(details.amount) || 0;
+        }
+      } catch {
+        // Ignore malformed audit details
       }
-    } catch {
-      // Ignore malformed audit details
     }
   }
 

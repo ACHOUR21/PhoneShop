@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, requirePermissionApi } from "@/lib/api-helpers";
 import { csvFilename, EXPORT_MODULES, toCSV, type ExportModule } from "@/lib/csv";
 import { prisma } from "@/lib/prisma";
+import { getUserBranch } from "@/lib/repair-lifecycle";
 
 function buildDateRange(from: string | null, to: string | null): Record<string, Date> | undefined {
   if (!from && !to) return undefined;
@@ -15,34 +16,52 @@ function buildDateRange(from: string | null, to: string | null): Record<string, 
   return range;
 }
 
-async function fetchModule(module: ExportModule, from: string | null, to: string | null): Promise<Record<string, unknown>[]> {
+async function fetchModule(
+  module: ExportModule,
+  from: string | null,
+  to: string | null,
+  userBranch: string | null,
+): Promise<Record<string, unknown>[]> {
   const range = buildDateRange(from, to);
 
   switch (module) {
     case "repairs": {
+      const where: Record<string, unknown> = {};
+      if (range) where.createdAt = range;
+      if (userBranch) where.branch = userBranch;
       const rows = await prisma.repair.findMany({
-        where: range ? { createdAt: range } : undefined,
-        include: { customer: { select: { name: true, phone: true } }, assignedTo: { select: { name: true } } },
+        where: Object.keys(where).length > 0 ? where : undefined,
+        include: { customer: { select: { name: true, phone: true, secondaryPhone: true } }, assignedTo: { select: { name: true } } },
         orderBy: { createdAt: "desc" },
         take: 5000,
       });
       return rows.map((r) => ({
         ticket: r.ticketNumber,
+        branch: r.branch ?? "Main",
         customer: r.customer?.name ?? "",
         phone: r.customer?.phone ?? "",
+        secondaryPhone: r.customer?.secondaryPhone ?? "",
         device: r.deviceType,
         brand: r.brand,
         model: r.model,
+        color: r.color ?? "",
         serial: r.serial ?? "",
         issue: r.issue,
         status: r.status,
+        quoteStatus: r.quoteStatus ?? "NONE",
         priority: r.priority,
         technician: r.assignedTo?.name ?? "",
         estimatedCost: r.estimatedCost,
+        laborCost: r.laborCost ?? 0,
+        extraServicesCost: r.extraServicesCost ?? 0,
+        discount: r.discount ?? 0,
+        tax: r.tax ?? 0,
         finalCost: r.finalCost,
         deposit: r.deposit,
         paidAmount: r.paidAmount ?? 0,
         paymentStatus: r.paymentStatus ?? "UNPAID",
+        warrantyDays: r.warrantyDays ?? 0,
+        isWarrantyRepair: r.isWarrantyRepair ? "YES" : "NO",
         createdAt: new Date(r.createdAt).toISOString(),
       }));
     }
@@ -51,6 +70,7 @@ async function fetchModule(module: ExportModule, from: string | null, to: string
       return rows.map((c) => ({
         name: c.name,
         phone: c.phone,
+        secondaryPhone: c.secondaryPhone ?? "",
         email: c.email ?? "",
         city: c.city ?? "",
         address: c.address ?? "",
@@ -170,7 +190,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ modu
   if (!(EXPORT_MODULES as string[]).includes(module)) return fail("Unknown module", 404);
 
   const { searchParams } = new URL(req.url);
-  const rows = await fetchModule(module as ExportModule, searchParams.get("from"), searchParams.get("to"));
+  const userBranch = await getUserBranch(auth.userId);
+  const rows = await fetchModule(module as ExportModule, searchParams.get("from"), searchParams.get("to"), userBranch);
   const csv = toCSV(rows);
   return new Response(csv, {
     headers: {

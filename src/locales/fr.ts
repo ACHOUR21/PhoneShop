@@ -717,6 +717,8 @@ const fr: Record<string, string> = {
   "wizard.unlockConsent": "Consentement limité de déverrouillage pour test",
   "wizard.unlockConsentHint": "Ne pas demander de code PIN par défaut ; noter uniquement la procédure sécurisée si nécessaire",
   "dashboard.expiringWarranties": "Garanties expirant bientôt (7 jours)",
+  "notif.unread": "Non lues",
+  "notif.warnings": "Alertes et retards",
 };
 
 export default fr;

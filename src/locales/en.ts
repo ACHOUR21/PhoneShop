@@ -717,6 +717,8 @@ const en: Record<string, string> = {
   "wizard.unlockConsent": "Limited testing unlock consent",
   "wizard.unlockConsentHint": "Do not collect passcodes by default; record safe consent procedure only when needed",
   "dashboard.expiringWarranties": "Expiring Warranties (7 days)",
+  "notif.unread": "Unread",
+  "notif.warnings": "Warnings & Delays",
 };
 
 export default en;

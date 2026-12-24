@@ -1,10 +1,14 @@
 import { NextRequest } from "next/server";
 import { isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { calculateRepairPricing, getUserBranch } from "@/lib/repair-lifecycle";
 
 export async function GET(req: NextRequest) {
   const auth = await requirePermissionApi("reports.view");
   if (isAuthResponse(auth)) return auth;
+
+  const userBranch = await getUserBranch(auth.userId);
+  const branchFilter = userBranch ? { branch: userBranch } : {};
 
   const { searchParams } = new URL(req.url);
   const fromParam = searchParams.get("from");
@@ -22,8 +26,8 @@ export async function GET(req: NextRequest) {
       include: { items: { include: { product: { select: { costPrice: true, name: true, sku: true } } } } },
     }),
     prisma.repair.findMany({
-      where: { createdAt: { gte: fromDate, lte: toDate }, status: { not: "CANCELLED" } },
-      include: { parts: true, assignedTo: { select: { id: true, name: true, commissionRate: true } } },
+      where: { ...branchFilter, createdAt: { gte: fromDate, lte: toDate }, status: { not: "CANCELLED" } },
+      include: { parts: true, payments: true, assignedTo: { select: { id: true, name: true, commissionRate: true } } },
     }),
     prisma.expense.findMany({
       where: { date: { gte: fromDate, lte: toDate } },
@@ -82,9 +86,18 @@ export async function GET(req: NextRequest) {
   >();
 
   for (const r of repairs) {
-    const rev = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
+    const pricing = calculateRepairPricing(r, r.parts ?? [], r.payments ?? []);
+    const rev = pricing.paidAmount;
+    const repairPartsCost = pricing.partsCost;
+
     repairRevenue += rev;
+    partsCogs += repairPartsCost;
     touchDay(r.createdAt).repairs += rev;
+
+    for (const pay of (r.payments ?? []) as { amount: number; paymentMethod?: string }[]) {
+      const m = pay.paymentMethod || "cash";
+      paymentBreakdown[m] = (paymentBreakdown[m] ?? 0) + (Number(pay.amount) || 0);
+    }
 
     const brandKey = (r.brand || "").trim() || "Other";
     const bCur = brandMap.get(brandKey) ?? { brand: brandKey, count: 0, revenue: 0 };
@@ -100,12 +113,6 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    let repairPartsCost = 0;
-    for (const p of (r.parts ?? []) as { quantity: number; unitCost: number }[]) {
-      const c = (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
-      partsCogs += c;
-      repairPartsCost += c;
-    }
     const techName = r.assignedTo?.name ?? "Unassigned";
     const rate = Number(r.assignedTo?.commissionRate ?? 0) || 0;
     const labor = Math.max(0, rev - repairPartsCost);

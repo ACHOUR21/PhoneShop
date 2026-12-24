@@ -717,6 +717,8 @@ const ar: Record<string, string> = {
   "wizard.unlockConsent": "موافقة محدودة على فتح الجهاز للاختبار فقط",
   "wizard.unlockConsentHint": "لا نطلب كلمات مرور افتراضيًا؛ سجل فقط إجراء الموافقة الآمن عند الضرورة",
   "dashboard.expiringWarranties": "ضمانات تقترب من الانتهاء (7 أيام)",
+  "notif.unread": "غير مقروءة",
+  "notif.warnings": "تحذيرات وتأخيرات",
 };
 
 export default ar;

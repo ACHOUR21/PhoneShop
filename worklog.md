@@ -148,3 +148,14 @@ Work Log:
 - Dashboard Lifecycle Intelligence & Proactive Alerts: Updated /api/dashboard/stats to enforce branch scoping, exclude UNREPAIRABLE from active/overdue counts, include WAITING_APPROVAL in pendingQuotes, compute repairPartsCost strictly from ISSUED parts (excluding PLANNED/RETURNED), surface waitingPartsRepairs and 7-day expiringWarranties cards in /dashboard, and auto-generate 24h-deduplicated proactive Notification alerts for overdue repairs and expiring warranties.
 - Branch-Isolated Global Search & Customer 360°: Scoped /api/search repair results to the user's branch and added secondaryPhone matching across customers and repairs; enabled secondaryPhone display & editing in /customers/[id] and PATCH /api/customers/[id].
 - Verification: Added trilingual key (dashboard.expiringWarranties) and end-to-end integration test in src/__tests__/api-routes.test.ts; verified 116/116 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build passing with 0 errors.
+---
+Task ID: v0.11-wave11
+Agent: Antigravity
+Task: Financial Reconciliation & Accounting Accuracy (RepairPayment Cash Shift Z-Report, Lifecycle Debts & P&L, Branch-Safe CSV Exports, Notifications Center Filters)
+
+Work Log:
+- Cash Shift Z-Report Reconciliation: Upgraded src/lib/cash-shift.ts to reconcile repair cash totals directly from the authoritative RepairPayment ledger (covering intake deposits and follow-up cash payments while excluding card/transfer receipts), keeping backward-compatible fallback to legacy auditLog entries.
+- Customer Debts & P&L Accounting Accuracy: Upgraded /api/debts and /api/reports/summary to compute exact repair balances, paid totals, and ISSUED-only parts COGS via calculateRepairPricing() (excluding PLANNED/RETURNED parts and CANCELLED/UNREPAIRABLE/REJECTED debts), enforce getUserBranch() isolation, include RepairPayment methods in paymentBreakdown, and return secondaryPhone.
+- Branch-Safe CSV Exports: Scoped /api/export/repairs by user branch and enriched CSV exports with branch, color, laborCost, extraServicesCost, discount, tax, quoteStatus, warrantyDays, isWarrantyRepair, and customer secondaryPhone.
+- Notifications Center UI: Added interactive filter bar (All, Unread, Warnings & Delays, Success) with live counters and semantic alert icons in /notifications plus trilingual keys across ar/en/fr.
+- Verification: Added Cash Shift RepairPayment reconciliation assertion in src/__tests__/repair-lifecycle.test.ts; verified 116/116 Vitest tests, prisma validate, tsc --noEmit, eslint, and next build passing with 0 errors.

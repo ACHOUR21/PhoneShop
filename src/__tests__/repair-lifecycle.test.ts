@@ -627,5 +627,17 @@ describe("Section 17 End-to-End 12-Step Repair Lifecycle Acceptance Scenario", (
     const children = await prisma.repair.findMany({ where: { parentRepairId: repair.id } });
     expect(children).toHaveLength(1);
     expect(children[0].ticketNumber).toBe("REP-20261224-0002");
+
+    // 12. Cash Shift reconciliation picks up the 10000 cash RepairPayment and excludes the 9500 card payment
+    const { calculateShiftMetrics } = await import("@/lib/cash-shift");
+    const shiftMetrics = await calculateShiftMetrics({
+      id: "shift-e2e-check",
+      userId: manager.id,
+      openingCash: 5000,
+      openedAt: new Date(Date.now() - 60_000),
+      closedAt: new Date(Date.now() + 60_000),
+    });
+    expect(shiftMetrics.totalRepairCash).toBe(10000);
+    expect(shiftMetrics.expectedCash).toBe(15000);
   });
 });
