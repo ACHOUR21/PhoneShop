@@ -160,12 +160,23 @@ export async function POST(req: NextRequest) {
             }
           }
         }
-        if (item.imei) {
-          const serial = await tx.serializedItem.findUnique({ where: { imei: item.imei.trim() } });
+        if (item.imei && item.imei.trim()) {
+          const cleanImei = item.imei.trim();
+          const serial = await tx.serializedItem.findUnique({ where: { imei: cleanImei } });
           if (serial && serial.status === "IN_STOCK") {
+            const warrantyDays = Number(item.warrantyDays) || 0;
+            const warrantyUntil =
+              warrantyDays > 0 ? new Date(Date.now() + warrantyDays * 86_400_000) : null;
             await tx.serializedItem.update({
               where: { id: serial.id },
-              data: { status: "SOLD", saleId: created.id },
+              data: { status: "SOLD", saleId: created.id, warrantyUntil },
+            });
+          }
+          const tradeIn = await tx.tradeIn.findUnique({ where: { imei: cleanImei } });
+          if (tradeIn && tradeIn.status === "IN_STOCK") {
+            await tx.tradeIn.update({
+              where: { id: tradeIn.id },
+              data: { status: "SOLD" },
             });
           }
         }

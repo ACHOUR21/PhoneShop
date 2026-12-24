@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, PackageCheck, Plus, Send, ShoppingBag, Sparkles, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, MessageCircle, PackageCheck, Plus, Printer, Search, Send, ShoppingBag, Sparkles, Trash2, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -31,9 +31,18 @@ interface PO {
   poNumber: string;
   supplierId?: string | null;
   supplier: string;
+  supplierRef?: {
+    id: string;
+    name: string;
+    phone?: string | null;
+    email?: string | null;
+    address?: string | null;
+    city?: string | null;
+  } | null;
   status: string;
   subtotal: number;
   expectedDate?: string;
+  notes?: string | null;
   createdAt: string;
   items: POItem[];
 }
@@ -50,11 +59,13 @@ export default function PurchaseOrdersPage() {
   const canManage = usePermission("purchasing.manage");
   const queryClient = useQueryClient();
 
+  const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [page, setPage] = useState(1);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [receivePO, setReceivePO] = useState<PO | null>(null);
+  const [printPO, setPrintPO] = useState<PO | null>(null);
   const [receiveQtys, setReceiveQtys] = useState<Record<string, number>>({});
 
   const [supplierId, setSupplierId] = useState("");
@@ -64,9 +75,9 @@ export default function PurchaseOrdersPage() {
   const [items, setItems] = useState<DraftItem[]>([{ productId: "", name: "", quantity: 1, unitCost: 0 }]);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["purchase-orders", statusFilter, page],
+    queryKey: ["purchase-orders", search, statusFilter, page],
     queryFn: async () => {
-      const params = new URLSearchParams({ status: statusFilter, page: String(page), limit: "15" });
+      const params = new URLSearchParams({ search, status: statusFilter, page: String(page), limit: "15" });
       return (await fetch(`/api/purchase-orders?${params}`)).json();
     },
   });
@@ -82,6 +93,7 @@ export default function PurchaseOrdersPage() {
   });
 
   const orders: PO[] = data?.data ?? [];
+  const shop = data?.shop;
   const products: { id: string; sku: string; name: string; costPrice: number }[] = productsData?.data ?? [];
   const suppliers: { id: string; name: string }[] = suppliersData?.data ?? [];
 
@@ -246,7 +258,19 @@ export default function PurchaseOrdersPage() {
         }
       />
 
-      <div className="mb-4 flex gap-2">
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+        <div className="relative flex-1">
+          <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder={t("common.search")}
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            className="ps-9"
+          />
+        </div>
         <Select
           value={statusFilter}
           onChange={(e) => {
@@ -269,68 +293,91 @@ export default function PurchaseOrdersPage() {
       ) : (
         <>
           <div className="grid gap-4">
-            {orders.map((po) => (
-              <Card key={po.id}>
-                <CardContent className="pt-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-mono text-sm font-bold" dir="ltr">{po.poNumber}</p>
-                      <p className="text-sm font-medium">{po.supplier}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {formatDate(po.createdAt)}
-                        {po.expectedDate ? ` — ${t("po.expected")}: ${formatDate(po.expectedDate)}` : ""}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <POStatusBadge status={po.status} />
-                      <span className="font-bold text-primary">{formatCurrency(po.subtotal)}</span>
-                    </div>
-                  </div>
-                  <div className="mt-3 space-y-1 rounded-lg bg-muted/40 p-3 text-sm">
-                    {po.items.map((it) => (
-                      <div key={it.id} className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          {it.name} × {it.quantity}
-                          <span className="ms-2 text-xs text-muted-foreground">
-                            ({t("po.receivedQty")}: {it.received ?? 0}/{it.quantity})
-                          </span>
-                        </span>
-                        <span>{formatCurrency(it.total)}</span>
+            {orders.map((po) => {
+              const supplierPhone = po.supplierRef?.phone?.replace(/[^0-9]/g, "") ?? "";
+              const waText = encodeURIComponent(
+                `${shop?.shop_name || "PhoneShop Pro"} — ${t("po.title")} ${po.poNumber}\n` +
+                  po.items.map((it) => `• ${it.name} x${it.quantity} (${formatCurrency(it.unitCost)})`).join("\n") +
+                  `\n${t("common.total")}: ${formatCurrency(po.subtotal)}` +
+                  (po.expectedDate ? `\n${t("po.expected")}: ${formatDate(po.expectedDate)}` : "")
+              );
+              return (
+                <Card key={po.id}>
+                  <CardContent className="pt-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-mono text-sm font-bold" dir="ltr">{po.poNumber}</p>
+                        <p className="text-sm font-medium">{po.supplier}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {formatDate(po.createdAt)}
+                          {po.expectedDate ? ` — ${t("po.expected")}: ${formatDate(po.expectedDate)}` : ""}
+                        </p>
                       </div>
-                    ))}
-                  </div>
-                  {canManage && (
+                      <div className="flex items-center gap-2">
+                        <POStatusBadge status={po.status} />
+                        <span className="font-bold text-primary">{formatCurrency(po.subtotal)}</span>
+                      </div>
+                    </div>
+                    <div className="mt-3 space-y-1 rounded-lg bg-muted/40 p-3 text-sm">
+                      {po.items.map((it) => (
+                        <div key={it.id} className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            {it.name} × {it.quantity}
+                            <span className="ms-2 text-xs text-muted-foreground">
+                              ({t("po.receivedQty")}: {it.received ?? 0}/{it.quantity})
+                            </span>
+                          </span>
+                          <span>{formatCurrency(it.total)}</span>
+                        </div>
+                      ))}
+                    </div>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      {po.status === "DRAFT" && (
-                        <Button size="sm" variant="outline" onClick={() => updateStatus(po.id, "ORDERED")}>
-                          <Send className="size-4" />
-                          {t("poStatus.ORDERED")}
-                        </Button>
+                      <Button size="sm" variant="outline" onClick={() => setPrintPO(po)}>
+                        <Printer className="size-4" />
+                        {t("po.printOrder")}
+                      </Button>
+                      {supplierPhone && (
+                        <a href={`https://wa.me/${supplierPhone}?text=${waText}`} target="_blank" rel="noreferrer">
+                          <Button size="sm" variant="outline" type="button">
+                            <MessageCircle className="size-4 text-emerald-600" />
+                            {t("po.whatsappSupplier")}
+                          </Button>
+                        </a>
                       )}
-                      {po.status !== "RECEIVED" && po.status !== "CANCELLED" && (
+                      {canManage && (
                         <>
-                          <Button size="sm" variant="outline" onClick={() => openReceiveModal(po)}>
-                            <PackageCheck className="size-4" />
-                            {t("po.receivePartial")}
-                          </Button>
-                          <Button size="sm" onClick={() => updateStatus(po.id, "RECEIVED", true)}>
-                            <CheckCircle2 className="size-4" />
-                            {t("po.markReceived")}
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => updateStatus(po.id, "CANCELLED")}>
-                            <XCircle className="size-4 text-destructive" />
-                            {t("common.cancel")}
+                          {po.status === "DRAFT" && (
+                            <Button size="sm" variant="outline" onClick={() => updateStatus(po.id, "ORDERED")}>
+                              <Send className="size-4" />
+                              {t("poStatus.ORDERED")}
+                            </Button>
+                          )}
+                          {po.status !== "RECEIVED" && po.status !== "CANCELLED" && (
+                            <>
+                              <Button size="sm" variant="outline" onClick={() => openReceiveModal(po)}>
+                                <PackageCheck className="size-4" />
+                                {t("po.receivePartial")}
+                              </Button>
+                              <Button size="sm" onClick={() => updateStatus(po.id, "RECEIVED", true)}>
+                                <CheckCircle2 className="size-4" />
+                                {t("po.markReceived")}
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => updateStatus(po.id, "CANCELLED")}>
+                                <XCircle className="size-4 text-destructive" />
+                                {t("common.cancel")}
+                              </Button>
+                            </>
+                          )}
+                          <Button size="sm" variant="ghost" className="ms-auto" onClick={() => setDeleteId(po.id)}>
+                            <Trash2 className="size-4 text-destructive" />
                           </Button>
                         </>
                       )}
-                      <Button size="sm" variant="ghost" className="ms-auto" onClick={() => setDeleteId(po.id)}>
-                        <Trash2 className="size-4 text-destructive" />
-                      </Button>
                     </div>
-                  )}
-                </CardContent>
-              </Card>
-            ))}
+                  </CardContent>
+                </Card>
+              );
+            })}
           </div>
           <Pagination
             page={data?.page ?? 1}
@@ -468,6 +515,94 @@ export default function PurchaseOrdersPage() {
             <Button type="submit">{t("common.save")}</Button>
           </DialogFooter>
         </form>
+      </Dialog>
+
+      {/* Printable Purchase Order dialog */}
+      <Dialog open={!!printPO} onOpenChange={(o) => !o && setPrintPO(null)} className="max-w-2xl">
+        <DialogHeader className="no-print">
+          <DialogTitle>{t("po.printOrder")} — {printPO?.poNumber}</DialogTitle>
+        </DialogHeader>
+        {printPO && (
+          <div className="space-y-4 text-sm">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-3">
+              <div>
+                <p className="text-lg font-bold">{shop?.shop_name || "PhoneShop Pro"}</p>
+                {shop?.shop_address && <p className="text-xs text-muted-foreground">{shop.shop_address}</p>}
+                {shop?.shop_phone && <p className="text-xs text-muted-foreground" dir="ltr">{shop.shop_phone}</p>}
+                {shop?.shop_tax_id && <p className="text-xs text-muted-foreground" dir="ltr">{shop.shop_tax_id}</p>}
+              </div>
+              <div className="text-end">
+                <p className="text-base font-bold">{t("po.printTitle")}</p>
+                <p className="font-mono text-xs font-semibold" dir="ltr">{printPO.poNumber}</p>
+                <p className="text-xs text-muted-foreground">{formatDate(printPO.createdAt)}</p>
+                {printPO.expectedDate && (
+                  <p className="text-xs text-muted-foreground">
+                    {t("po.expected")}: {formatDate(printPO.expectedDate)}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-lg border p-3 text-xs space-y-1">
+              <p className="font-semibold text-muted-foreground">{t("po.supplier")}</p>
+              <p className="text-sm font-bold">{printPO.supplierRef?.name || printPO.supplier}</p>
+              {printPO.supplierRef?.phone && <p dir="ltr">{printPO.supplierRef.phone}</p>}
+              {(printPO.supplierRef?.address || printPO.supplierRef?.city) && (
+                <p className="text-muted-foreground">
+                  {[printPO.supplierRef.address, printPO.supplierRef.city].filter(Boolean).join(", ")}
+                </p>
+              )}
+            </div>
+
+            <div className="overflow-hidden rounded-lg border">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="p-2 text-start">{t("inventory.product")}</th>
+                    <th className="p-2 text-center">{t("sales.quantity")}</th>
+                    <th className="p-2 text-end">{t("inventory.costPrice")}</th>
+                    <th className="p-2 text-end">{t("common.total")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {printPO.items.map((it) => (
+                    <tr key={it.id}>
+                      <td className="p-2 font-medium">{it.name}</td>
+                      <td className="p-2 text-center">{it.quantity}</td>
+                      <td className="p-2 text-end">{formatCurrency(it.unitCost)}</td>
+                      <td className="p-2 text-end font-semibold">{formatCurrency(it.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t bg-muted/30">
+                  <tr>
+                    <td colSpan={3} className="p-2 text-end font-bold">{t("common.total")}</td>
+                    <td className="p-2 text-end text-sm font-bold text-primary">{formatCurrency(printPO.subtotal)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {printPO.notes && (
+              <p className="rounded-lg bg-muted/40 p-2.5 text-xs">
+                <strong>{t("common.notes")}:</strong> {printPO.notes}
+              </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-6 pt-6 text-center text-xs">
+              <div className="border-t pt-2">{t("tradeIn.shopSignature")}</div>
+              <div className="border-t pt-2">{t("po.supplierSignature")}</div>
+            </div>
+
+            <DialogFooter className="no-print">
+              <Button variant="outline" onClick={() => setPrintPO(null)}>{t("common.close")}</Button>
+              <Button onClick={() => window.print()}>
+                <Printer className="size-4" />
+                {t("common.print")}
+              </Button>
+            </DialogFooter>
+          </div>
+        )}
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>

@@ -134,6 +134,7 @@ export const saleItemSchema = z.object({
   quantity: z.coerce.number().int().min(1),
   unitPrice: z.coerce.number().min(0),
   imei: z.string().optional(),
+  warrantyDays: z.coerce.number().int().min(0).max(3650).optional(),
 });
 
 export const saleSchema = z.object({

@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { PageHeader, Skeleton, StatCard } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ZReportDialog } from "@/components/shift/z-report-dialog";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
@@ -35,6 +36,7 @@ export default function ReportsPage() {
   const [from, setFrom] = useState(() => defaultFrom(29));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [loadingModule, setLoadingModule] = useState<string | null>(null);
+  const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
 
   const { data, isLoading } = useQuery({
     queryKey: ["reports-summary", from, to],
@@ -284,6 +286,7 @@ export default function ReportsPage() {
                       <TableHead>{t("shift.closing")}</TableHead>
                       <TableHead>{t("shift.difference")}</TableHead>
                       <TableHead>{t("common.date")}</TableHead>
+                      <TableHead className="no-print">{t("common.actions")}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -298,6 +301,11 @@ export default function ReportsPage() {
                           {sh.difference != null ? formatCurrency(sh.difference) : "—"}
                         </TableCell>
                         <TableCell className="text-xs">{formatDateTime(sh.openedAt)}</TableCell>
+                        <TableCell className="no-print">
+                          <Button size="icon-sm" variant="ghost" title={t("shift.zReport")} onClick={() => setZReportShiftId(sh.id)}>
+                            <Printer className="size-4" />
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -337,6 +345,8 @@ export default function ReportsPage() {
           </div>
         </div>
       )}
+
+      <ZReportDialog shiftId={zReportShiftId} onClose={() => setZReportShiftId(null)} />
     </div>
   );
 }

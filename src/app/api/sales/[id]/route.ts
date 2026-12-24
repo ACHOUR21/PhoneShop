@@ -67,11 +67,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           }
         }
 
-        // Release any IMEI serials tied to this sale
+        // Release any IMEI serials tied to this sale and sync trade-in lifecycle
+        const soldSerials = await tx.serializedItem.findMany({ where: { saleId: id } });
         await tx.serializedItem.updateMany({
           where: { saleId: id },
-          data: { status: "IN_STOCK", saleId: null },
+          data: { status: "IN_STOCK", saleId: null, warrantyUntil: null },
         });
+        for (const s of soldSerials) {
+          const tradeIn = await tx.tradeIn.findUnique({ where: { imei: s.imei } });
+          if (tradeIn && tradeIn.status === "SOLD") {
+            await tx.tradeIn.update({
+              where: { id: tradeIn.id },
+              data: { status: "IN_STOCK" },
+            });
+          }
+        }
 
         return tx.sale.update({
           where: { id },

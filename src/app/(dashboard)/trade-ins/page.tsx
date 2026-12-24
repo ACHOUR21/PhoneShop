@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Printer, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Pencil, Plus, Printer, RefreshCw, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +65,8 @@ export default function TradeInsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [printId, setPrintId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [editingItem, setEditingItem] = useState<TradeInRow | null>(null);
+  const [editForm, setEditForm] = useState({ resalePrice: "", status: "IN_STOCK", notes: "" });
   const [form, setFormState] = useState(EMPTY);
 
   const { data, isLoading } = useQuery({
@@ -83,6 +85,37 @@ export default function TradeInsPage() {
 
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setFormState((f) => ({ ...f, [k]: e.target.value }));
+
+  function openEdit(it: TradeInRow & { notes?: string }) {
+    setEditingItem(it);
+    setEditForm({
+      resalePrice: String(it.resalePrice ?? 0),
+      status: it.status ?? "IN_STOCK",
+      notes: it.notes ?? "",
+    });
+  }
+
+  async function handleUpdate(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingItem) return;
+    const res = await fetch(`/api/trade-ins/${editingItem.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        resalePrice: Number(editForm.resalePrice) || 0,
+        status: editForm.status,
+        notes: editForm.notes,
+      }),
+    });
+    if (!res.ok) {
+      toast.error(t("common.error"));
+      return;
+    }
+    toast.success(t("common.saved"));
+    setEditingItem(null);
+    queryClient.invalidateQueries({ queryKey: ["trade-ins"] });
+    queryClient.invalidateQueries({ queryKey: ["products"] });
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -201,9 +234,14 @@ export default function TradeInsPage() {
                         <Printer className="size-4" />
                       </Button>
                       {canEdit && (
-                        <Button size="icon-sm" variant="ghost" onClick={() => setDeleteId(it.id)}>
-                          <Trash2 className="size-4 text-destructive" />
-                        </Button>
+                        <>
+                          <Button size="icon-sm" variant="ghost" title={t("common.edit")} onClick={() => openEdit(it)}>
+                            <Pencil className="size-4" />
+                          </Button>
+                          <Button size="icon-sm" variant="ghost" onClick={() => setDeleteId(it.id)}>
+                            <Trash2 className="size-4 text-destructive" />
+                          </Button>
+                        </>
                       )}
                     </div>
                   </TableCell>
@@ -340,6 +378,57 @@ export default function TradeInsPage() {
             </DialogFooter>
           </div>
         )}
+      </Dialog>
+
+      {/* Edit Trade-In modal */}
+      <Dialog open={!!editingItem} onOpenChange={(o) => !o && setEditingItem(null)}>
+        <DialogHeader>
+          <DialogTitle>
+            {t("common.edit")} — {editingItem?.referenceNumber}
+          </DialogTitle>
+          <DialogDescription>
+            {editingItem?.brand} {editingItem?.model} ({editingItem?.imei})
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleUpdate} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <Label>{t("tradeIn.resalePrice")}</Label>
+              <Input
+                type="number"
+                min="0"
+                value={editForm.resalePrice}
+                onChange={(e) => setEditForm((f) => ({ ...f, resalePrice: e.target.value }))}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>{t("common.status")}</Label>
+              <Select
+                value={editForm.status}
+                onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value }))}
+              >
+                <option value="IN_STOCK">IN_STOCK</option>
+                <option value="SOLD">SOLD</option>
+                <option value="RETURNED">RETURNED</option>
+              </Select>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <Label>{t("common.notes")}</Label>
+            <Textarea
+              value={editForm.notes}
+              onChange={(e) => setEditForm((f) => ({ ...f, notes: e.target.value }))}
+              rows={2}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditingItem(null)}>
+              {t("common.cancel")}
+            </Button>
+            <Button type="submit">{t("common.save")}</Button>
+          </DialogFooter>
+        </form>
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>

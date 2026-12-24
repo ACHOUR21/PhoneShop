@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { getShopSettings } from "@/lib/settings";
 import { generateTicketNumber } from "@/lib/utils";
 import { purchaseOrderSchema } from "@/lib/validators";
 
@@ -23,18 +24,22 @@ export async function GET(req: NextRequest) {
     ];
   }
 
-  const [total, orders] = await Promise.all([
+  const [total, orders, shop] = await Promise.all([
     prisma.purchaseOrder.count({ where }),
     prisma.purchaseOrder.findMany({
       where,
-      include: { items: true, supplierRef: { select: { id: true, name: true, phone: true } } },
+      include: {
+        items: true,
+        supplierRef: { select: { id: true, name: true, phone: true, email: true, address: true, city: true } },
+      },
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * limit,
       take: limit,
     }),
+    getShopSettings(),
   ]);
 
-  return ok({ data: orders, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) });
+  return ok({ data: orders, shop, page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) });
 }
 
 export async function POST(req: NextRequest) {

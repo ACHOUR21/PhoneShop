@@ -30,6 +30,11 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (body.notes !== undefined) data.notes = body.notes || null;
 
     const tradeIn = await prisma.tradeIn.update({ where: { id }, data });
+    if (body.resalePrice !== undefined && tradeIn.productId) {
+      await prisma.product
+        .update({ where: { id: tradeIn.productId }, data: { sellPrice: Number(body.resalePrice) || 0 } })
+        .catch(() => {});
+    }
     return ok({ tradeIn });
   } catch {
     return fail("Failed to update trade-in", 500);

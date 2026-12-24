@@ -5,6 +5,7 @@ import {
   Barcode,
   CreditCard,
   Lock,
+  MessageCircle,
   Minus,
   PauseCircle,
   PlayCircle,
@@ -12,6 +13,7 @@ import {
   Printer,
   RotateCcw,
   Search,
+  ShieldCheck,
   ShoppingCart,
   Trash2,
   Unlock,
@@ -19,6 +21,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { ZReportDialog } from "@/components/shift/z-report-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,7 +35,7 @@ import { usePermission } from "@/hooks/use-permission";
 import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
 import { PAYMENT_METHODS, SALE_STATUSES } from "@/lib/constants";
-import { formatCurrency, formatDateTime } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface Product {
   id: string;
@@ -49,6 +52,7 @@ interface CartItem {
   unitPrice: number;
   maxStock?: number;
   imei?: string;
+  warrantyDays?: number;
 }
 
 interface ParkedCart {
@@ -124,6 +128,7 @@ export default function SalesPage() {
   const [shiftModal, setShiftModal] = useState<"open" | "close" | null>(null);
   const [shiftCash, setShiftCash] = useState("0");
   const [shiftNotes, setShiftNotes] = useState("");
+  const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
 
   const { data: productsData } = useQuery({
     queryKey: ["products-pos", search],
@@ -357,12 +362,13 @@ export default function SalesPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         customerId: customerId || null,
-        items: cart.map(({ productId, name, quantity, unitPrice, imei }) => ({
+        items: cart.map(({ productId, name, quantity, unitPrice, imei, warrantyDays }) => ({
           productId,
           name,
           quantity,
           unitPrice,
           imei: imei || undefined,
+          warrantyDays: imei && warrantyDays ? warrantyDays : undefined,
         })),
         discount: discountNum,
         tax: taxNum,
@@ -404,6 +410,7 @@ export default function SalesPage() {
     setRefundReason("");
     queryClient.invalidateQueries({ queryKey: ["sales"] });
     queryClient.invalidateQueries({ queryKey: ["products-pos"] });
+    queryClient.invalidateQueries({ queryKey: ["trade-ins"] });
   }
 
   async function handleSettleBalance(s: SaleRow) {
@@ -435,7 +442,8 @@ export default function SalesPage() {
       }
       toast.success(t("common.saved"));
     } else if (shiftModal === "close" && activeShift) {
-      const res = await fetch(`/api/cash-shifts/${activeShift.id}`, {
+      const closedId = activeShift.id;
+      const res = await fetch(`/api/cash-shifts/${closedId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ closingCash: Number(shiftCash) || 0, notes: shiftNotes }),
@@ -445,6 +453,7 @@ export default function SalesPage() {
         return;
       }
       toast.success(t("common.saved"));
+      setZReportShiftId(closedId);
     }
     setShiftModal(null);
     setShiftCash("0");
@@ -464,10 +473,21 @@ export default function SalesPage() {
           canCreate ? (
             <div className="flex items-center gap-2">
               {activeShift ? (
-                <Button variant="outline" size="sm" onClick={() => { setShiftCash(String(activeShift.expectedCash ?? 0)); setShiftModal("close"); }}>
-                  <Lock className="size-4 text-emerald-600" />
-                  {t("shift.close")} ({formatCurrency(activeShift.expectedCash ?? activeShift.openingCash)})
-                </Button>
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    title={t("shift.zReport")}
+                    onClick={() => setZReportShiftId(activeShift.id)}
+                  >
+                    <Printer className="size-4" />
+                    <span className="hidden sm:inline">{t("shift.zReport")}</span>
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => { setShiftCash(String(activeShift.expectedCash ?? 0)); setShiftModal("close"); }}>
+                    <Lock className="size-4 text-emerald-600" />
+                    {t("shift.close")} ({formatCurrency(activeShift.expectedCash ?? activeShift.openingCash)})
+                  </Button>
+                </>
               ) : (
                 <Button variant="outline" size="sm" onClick={() => { setShiftCash("0"); setShiftModal("open"); }}>
                   <Unlock className="size-4" />
@@ -588,15 +608,37 @@ export default function SalesPage() {
                       </Button>
                     </div>
                     {item.productId && (
-                      <Input
-                        value={item.imei ?? ""}
-                        onChange={(e) =>
-                          setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, imei: e.target.value } : c)))
-                        }
-                        placeholder="IMEI (optional)"
-                        dir="ltr"
-                        className="h-7 text-xs font-mono"
-                      />
+                      <div className="flex gap-1.5">
+                        <Input
+                          value={item.imei ?? ""}
+                          onChange={(e) =>
+                            setCart((prev) => prev.map((c, i) => (i === idx ? { ...c, imei: e.target.value } : c)))
+                          }
+                          placeholder="IMEI (optional)"
+                          dir="ltr"
+                          className="h-7 flex-1 text-xs font-mono"
+                        />
+                        {item.imei?.trim() && (
+                          <Select
+                            value={String(item.warrantyDays ?? 0)}
+                            onChange={(e) =>
+                              setCart((prev) =>
+                                prev.map((c, i) =>
+                                  i === idx ? { ...c, warrantyDays: Number(e.target.value) || 0 } : c
+                                )
+                              )
+                            }
+                            className="h-7 w-28 text-xs"
+                            aria-label={t("repairs.warrantyDays")}
+                          >
+                            <option value="0">{t("sales.noWarranty")}</option>
+                            <option value="30">30d</option>
+                            <option value="90">90d</option>
+                            <option value="180">180d</option>
+                            <option value="365">365d</option>
+                          </Select>
+                        )}
+                      </div>
                     )}
                   </div>
                 ))}
@@ -784,6 +826,27 @@ export default function SalesPage() {
                 </div>
               ))}
             </div>
+            {(receiptSale.serializedItems ?? []).length > 0 && (
+              <div className="rounded-lg border bg-muted/30 p-2.5 space-y-1 text-xs">
+                <p className="flex items-center gap-1 font-semibold">
+                  <ShieldCheck className="size-3.5 text-emerald-600" />
+                  {t("sales.imeiWarranty")}
+                </p>
+                {(receiptSale.serializedItems as { id: string; imei: string; warrantyUntil?: string | null }[]).map((ser) => (
+                  <div key={ser.id} className="flex flex-wrap items-center justify-between gap-1 font-mono">
+                    <span dir="ltr">IMEI: {ser.imei}</span>
+                    {ser.warrantyUntil && (
+                      <Badge variant="success">
+                        {t("tracking.validUntil")} {formatDate(ser.warrantyUntil)}
+                      </Badge>
+                    )}
+                  </div>
+                ))}
+                {receiptShop?.warranty_terms && (
+                  <p className="pt-1 text-[11px] text-muted-foreground">{receiptShop.warranty_terms}</p>
+                )}
+              </div>
+            )}
             <div className="space-y-1 text-xs">
               <div className="flex justify-between"><span>{t("common.subtotal")}</span><span>{formatCurrency(receiptSale.subtotal)}</span></div>
               {receiptSale.discount > 0 && <div className="flex justify-between"><span>{t("common.discount")}</span><span>-{formatCurrency(receiptSale.discount)}</span></div>}
@@ -796,6 +859,27 @@ export default function SalesPage() {
             )}
             <DialogFooter className="no-print">
               <Button variant="outline" onClick={() => setReceiptSaleId(null)}>{t("common.close")}</Button>
+              {receiptSale.customer?.phone && (
+                <a
+                  href={`https://wa.me/${String(receiptSale.customer.phone).replace(/[^0-9]/g, "")}?text=${encodeURIComponent(
+                    `${receiptShop?.shop_name || "PhoneShop Pro"}\n${t("sales.receipt")} ${receiptSale.invoiceNumber}\n` +
+                      (receiptSale.items ?? [])
+                        .map((it: { name: string; quantity: number; total: number }) => `• ${it.name} x${it.quantity} — ${formatCurrency(it.total)}`)
+                        .join("\n") +
+                      ((receiptSale.serializedItems ?? []).length > 0
+                        ? `\nIMEI: ${(receiptSale.serializedItems as { imei: string }[]).map((s) => s.imei).join(", ")}`
+                        : "") +
+                      `\n${t("common.total")}: ${formatCurrency(receiptSale.total)}`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <Button type="button" variant="outline">
+                    <MessageCircle className="size-4 text-emerald-600" />
+                    {t("sales.whatsappReceipt")}
+                  </Button>
+                </a>
+              )}
               <Button onClick={() => window.print()}>
                 <Printer className="size-4" />
                 {t("common.print")}
@@ -837,9 +921,18 @@ export default function SalesPage() {
           {shiftModal === "close" && activeShift && (
             <div className="rounded-lg bg-muted/50 p-3 text-xs space-y-1">
               <div className="flex justify-between"><span>{t("shift.opening")}</span><span>{formatCurrency(activeShift.openingCash)}</span></div>
-              <div className="flex justify-between"><span>{t("payment.cash")}</span><span>{formatCurrency(activeShift.totalCashSales ?? 0)}</span></div>
-              <div className="flex justify-between"><span>{t("payment.card")}</span><span>{formatCurrency(activeShift.totalCardSales ?? 0)}</span></div>
-              <div className="flex justify-between"><span>{t("payment.transfer")}</span><span>{formatCurrency(activeShift.totalTransferSales ?? 0)}</span></div>
+              <div className="flex justify-between"><span>{t("payment.cash")}</span><span className="text-emerald-600">+{formatCurrency(activeShift.totalCashSales ?? 0)}</span></div>
+              {Number(activeShift.totalRepairCash ?? 0) > 0 && (
+                <div className="flex justify-between"><span>{t("shift.repairCash")}</span><span className="text-emerald-600">+{formatCurrency(activeShift.totalRepairCash)}</span></div>
+              )}
+              {Number(activeShift.totalExpenses ?? 0) > 0 && (
+                <div className="flex justify-between"><span>{t("nav.expenses")}</span><span className="text-destructive">-{formatCurrency(activeShift.totalExpenses)}</span></div>
+              )}
+              {Number(activeShift.totalTradeInCash ?? 0) > 0 && (
+                <div className="flex justify-between"><span>{t("shift.tradeInCash")}</span><span className="text-destructive">-{formatCurrency(activeShift.totalTradeInCash)}</span></div>
+              )}
+              <div className="flex justify-between text-muted-foreground border-t pt-1"><span>{t("payment.card")}</span><span>{formatCurrency(activeShift.totalCardSales ?? 0)}</span></div>
+              <div className="flex justify-between text-muted-foreground"><span>{t("payment.transfer")}</span><span>{formatCurrency(activeShift.totalTransferSales ?? 0)}</span></div>
               <div className="flex justify-between font-bold border-t pt-1">
                 <span>{t("shift.expected")}</span>
                 <Badge variant="secondary">{formatCurrency(activeShift.expectedCash ?? 0)}</Badge>
@@ -919,6 +1012,8 @@ export default function SalesPage() {
           {parkedCarts.length === 0 && <p className="py-6 text-center text-muted-foreground">{t("common.noResults")}</p>}
         </div>
       </Dialog>
+
+      <ZReportDialog shiftId={zReportShiftId} onClose={() => setZReportShiftId(null)} />
     </div>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRightCircle, FileText, LayoutGrid, List, Plus, Search, Tag, Trash2, UserPlus } from "lucide-react";
+import { ArrowRightCircle, FileText, LayoutGrid, List, Plus, Search, Tag, Trash2, UserCheck, UserPlus } from "lucide-react";
+import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -18,6 +19,18 @@ import { DEVICE_TYPES, REPAIR_PRIORITIES, REPAIR_STATUSES, STATUS_TRANSITIONS, n
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 const KANBAN_COLUMNS: RepairStatus[] = ["RECEIVED", "DIAGNOSED", "IN_REPAIR", "WAITING_PARTS", "READY"];
+
+const INTAKE_CHECKS = [
+  "screenCracked",
+  "backCracked",
+  "waterDamage",
+  "noPower",
+  "touchIssue",
+  "chargingIssue",
+  "cameraOk",
+  "biometricsOk",
+  "simTrayMissing",
+] as const;
 
 interface RepairRow {
   id: string;
@@ -61,6 +74,8 @@ const EMPTY_FORM = {
 
 export default function RepairsPage() {
   const { t } = useTranslation();
+  const { data: session } = useSession();
+  const currentUserId = (session?.user as { id?: string } | undefined)?.id ?? "";
   const canCreate = usePermission("repairs.create");
   const canEdit = usePermission("repairs.edit");
   const canStatus = usePermission("repairs.status");
@@ -71,6 +86,7 @@ export default function RepairsPage() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [priority, setPriority] = useState("");
+  const [assignedFilter, setAssignedFilter] = useState("");
   const [page, setPage] = useState(1);
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -78,18 +94,20 @@ export default function RepairsPage() {
   const [newService, setNewService] = useState({ name: "", deviceType: "phone", defaultPrice: "0", defaultWarrantyDays: "30" });
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [selectedChecks, setSelectedChecks] = useState<string[]>([]);
 
   // Quick-add customer inside New Repair modal
   const [quickCustOpen, setQuickCustOpen] = useState(false);
   const [quickCust, setQuickCust] = useState({ name: "", phone: "" });
 
   const { data, isLoading } = useQuery({
-    queryKey: ["repairs", search, status, priority, page, viewMode],
+    queryKey: ["repairs", search, status, priority, assignedFilter, page, viewMode],
     queryFn: async () => {
       const params = new URLSearchParams({
         search,
         status: viewMode === "kanban" ? "" : status,
         priority,
+        assignedToId: assignedFilter,
         page: viewMode === "kanban" ? "1" : String(page),
         limit: viewMode === "kanban" ? "100" : "20",
       });
@@ -169,11 +187,17 @@ export default function RepairsPage() {
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    const checkSummary =
+      selectedChecks.length > 0
+        ? `[${selectedChecks.map((k) => t(`intake.${k}`)).join(" · ")}]`
+        : "";
+    const combinedCondition = [checkSummary, form.conditionNotes.trim()].filter(Boolean).join(" ");
     const res = await fetch("/api/repairs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...form,
+        conditionNotes: combinedCondition,
         estimatedCost: Number(form.estimatedCost) || 0,
         deposit: Number(form.deposit) || 0,
         warrantyDays: Number(form.warrantyDays) || 0,
@@ -189,6 +213,7 @@ export default function RepairsPage() {
     toast.success(t("common.saved"));
     setDialogOpen(false);
     setForm(EMPTY_FORM);
+    setSelectedChecks([]);
     queryClient.invalidateQueries({ queryKey: ["repairs"] });
   }
 
@@ -290,6 +315,31 @@ export default function RepairsPage() {
             <option key={p} value={p}>{t(`priority.${p}`)}</option>
           ))}
         </Select>
+        <Select
+          value={assignedFilter}
+          onChange={(e) => { setAssignedFilter(e.target.value); setPage(1); }}
+          className="sm:w-44"
+        >
+          <option value="">{t("repairs.allTechnicians")}</option>
+          {(staffData?.users ?? []).map((u: { id: string; name: string }) => (
+            <option key={u.id} value={u.id}>{u.name}</option>
+          ))}
+        </Select>
+        {currentUserId && (
+          <Button
+            type="button"
+            variant={assignedFilter === currentUserId ? "default" : "outline"}
+            size="sm"
+            className="shrink-0"
+            onClick={() => {
+              setAssignedFilter((prev) => (prev === currentUserId ? "" : currentUserId));
+              setPage(1);
+            }}
+          >
+            <UserCheck className="size-4" />
+            {t("repairs.myRepairs")}
+          </Button>
+        )}
       </div>
 
       {isLoading ? (
@@ -487,6 +537,32 @@ export default function RepairsPage() {
           <div className="space-y-1">
             <Label>{t("repairs.warrantyDays")}</Label>
             <Input type="number" min="0" value={form.warrantyDays} onChange={set("warrantyDays")} />
+          </div>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label>{t("repairs.intakeChecklist")}</Label>
+            <div className="flex flex-wrap gap-1.5">
+              {INTAKE_CHECKS.map((key) => {
+                const active = selectedChecks.includes(key);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() =>
+                      setSelectedChecks((prev) =>
+                        prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]
+                      )
+                    }
+                    className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border bg-muted/40 text-muted-foreground hover:bg-accent"
+                    }`}
+                  >
+                    {t(`intake.${key}`)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div className="space-y-1 sm:col-span-2">
             <Label>{t("repairs.conditionNotes")}</Label>

@@ -1,24 +1,18 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { calculateShiftMetrics } from "@/lib/cash-shift";
 import { prisma } from "@/lib/prisma";
 
 async function enrichActiveShift(shift: Record<string, unknown>) {
-  const sales = await prisma.sale.findMany({
-    where: { shiftId: shift.id, status: { in: ["COMPLETED", "PENDING"] } },
+  const metrics = await calculateShiftMetrics({
+    id: String(shift.id),
+    userId: String(shift.userId),
+    openingCash: Number(shift.openingCash) || 0,
+    openedAt: shift.openedAt as Date | string,
+    closedAt: (shift.closedAt as Date | string | null | undefined) ?? null,
   });
-  let totalCashSales = 0;
-  let totalCardSales = 0;
-  let totalTransferSales = 0;
-  for (const s of sales) {
-    const paid = Math.min(Number(s.total), Number(s.amountPaid ?? s.total));
-    if (s.paymentMethod === "cash") totalCashSales += paid;
-    else if (s.paymentMethod === "card") totalCardSales += paid;
-    else totalTransferSales += paid;
-  }
-  const openingCash = Number(shift.openingCash) || 0;
-  const expectedCash = openingCash + totalCashSales;
-  return { ...shift, totalCashSales, totalCardSales, totalTransferSales, expectedCash };
+  return { ...shift, ...metrics };
 }
 
 export async function GET(req: NextRequest) {

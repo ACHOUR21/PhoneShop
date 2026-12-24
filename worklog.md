@@ -91,3 +91,15 @@ Work Log:
 - Public Tracking Portal: Added 5-step visual progress stepper, optional customer note on quote approval/rejection, live Warranty Certificate with expiration date, and WhatsApp shop contact button in /tracking.
 - Expenses Analytics: Added filtered byCategory totals to /api/expenses and interactive category filter chips + print button on /expenses.
 - Schema & CI: Fixed Supplier.payments opposite relation in prisma/schema.prisma and added npx prisma validate step to CI workflow.
+---
+Task ID: v0.6-wave6
+Agent: Antigravity
+Task: Cash Shift Reconciliation & Printable Z-Report, POS IMEI Warranty & Trade-In Sync, Printable POs & WhatsApp Ordering, Workshop Technician Filter & Intake Checklist
+
+Work Log:
+- Cash Shift Reconciliation & Z-Report: Created shared src/lib/cash-shift.ts helper reconciling POS cash sales, cash repair payments, expenses, and cash trade-in payouts; added GET /api/cash-shifts/[id] and reusable printable ZReportDialog wired into /sales (live preview & post-close print) and /reports (Z-Report history print button).
+- POS IMEI Warranty, WhatsApp Receipts & Trade-In Sync: Added optional warrantyDays on POS IMEI items persisting SerializedItem.warrantyUntil, auto-synced matching TradeIn status to SOLD on sale and back to IN_STOCK on refund/cancel, displayed serialized IMEI & warranty badges + WhatsApp Receipt share button on POS receipts, and added Trade-In edit modal syncing linked Product sellPrice.
+- Purchase Orders Printing & WhatsApp: Added PO search bar, printable Bon de Commande modal with supplier contact details & signatures, and one-click WhatsApp Supplier order button on /purchase-orders.
+- Workshop Productivity: Added Technician filter dropdown, one-click "My Repairs" toggle, and interactive Device Pre-Check intake checklist chips on /repairs.
+- Trilingual Parity & Tests: Added all Wave 6 ar/en/fr keys and expanded Vitest integration tests covering cash shift reconciliation, IMEI warranty validation, and Trade-In lifecycle sync.
+
