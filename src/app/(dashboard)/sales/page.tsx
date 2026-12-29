@@ -5,6 +5,7 @@ import {
   Barcode,
   CalendarCheck,
   CreditCard,
+  FileText,
   Lock,
   MessageCircle,
   Minus,
@@ -23,6 +24,7 @@ import {
 import { useState } from "react";
 import { toast } from "sonner";
 import { SaleErpDialog } from "@/components/erp/sale-erp-dialog";
+import { SalesQuotesDialog } from "@/components/erp/sales-quotes-dialog";
 import { ZReportDialog } from "@/components/shift/z-report-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -119,6 +121,8 @@ export default function SalesPage() {
   const [orderMode, setOrderMode] = useState<"COUNTER" | "DINE_IN" | "TAKEAWAY" | "DELIVERY">("COUNTER");
   const [tableNumber, setTableNumber] = useState("");
   const [erpSale, setErpSale] = useState<SaleRow | null>(null);
+  const [quotesOpen, setQuotesOpen] = useState(false);
+  const [savingQuote, setSavingQuote] = useState(false);
 
   // Custom item, quick customer & parked carts modals
   const [customOpen, setCustomOpen] = useState(false);
@@ -430,6 +434,49 @@ export default function SalesPage() {
     queryClient.invalidateQueries({ queryKey: ["cash-shift-active"] });
   }
 
+  async function saveCartAsQuote() {
+    if (cart.length === 0 || savingQuote) return;
+    setSavingQuote(true);
+    try {
+      const res = await fetch("/api/sales/quotes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: customerId || undefined,
+          saleType,
+          discount: discountNum,
+          tax: taxNum,
+          items: cart.map((i) => ({
+            productId: i.productId || undefined,
+            name: i.name,
+            quantity: i.quantity,
+            unitPrice: i.unitPrice,
+          })),
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Failed" });
+        return;
+      }
+      toast.success(
+        language === "ar"
+          ? `تم حفظ عرض السعر ${d.quoteNumber ?? ""}`
+          : language === "fr"
+            ? `Devis enregistré ${d.quoteNumber ?? ""}`
+            : `Quote saved ${d.quoteNumber ?? ""}`
+      );
+      setCart([]);
+      setDiscount("0");
+      setAmountPaid("");
+      setCustomerId("");
+      queryClient.invalidateQueries({ queryKey: ["sales-quotes"] });
+      setQuotesOpen(true);
+    } finally {
+      setSavingQuote(false);
+    }
+  }
+
   async function handleRefund(e: React.FormEvent) {
     e.preventDefault();
     if (!refundSale) return;
@@ -508,9 +555,13 @@ export default function SalesPage() {
         title={t("sales.title")}
         description={t("sales.subtitle")}
         action={
-          canCreate ? (
-            <div className="flex items-center gap-2">
-              {activeShift ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setQuotesOpen(true)}>
+              <FileText className="size-4" />
+              {language === "ar" ? "عروض الأسعار" : language === "fr" ? "Devis" : "Quotes"}
+            </Button>
+            {canCreate &&
+              (activeShift ? (
                 <>
                   <Button
                     variant="outline"
@@ -531,9 +582,8 @@ export default function SalesPage() {
                   <Unlock className="size-4" />
                   {t("shift.open")}
                 </Button>
-              )}
-            </div>
-          ) : undefined
+              ))}
+          </div>
         }
       />
 
@@ -784,9 +834,25 @@ export default function SalesPage() {
                 )}
               </div>
 
-              <Button className="w-full" size="lg" onClick={completeSale} disabled={cart.length === 0}>
-                {t("sales.complete")} — {formatCurrency(total)}
-              </Button>
+              <div className="grid gap-2">
+                <Button className="w-full" size="lg" onClick={completeSale} disabled={cart.length === 0}>
+                  {t("sales.complete")} — {formatCurrency(total)}
+                </Button>
+                <Button
+                  type="button"
+                  className="w-full"
+                  variant="outline"
+                  onClick={saveCartAsQuote}
+                  disabled={cart.length === 0 || savingQuote}
+                >
+                  <FileText className="size-4" />
+                  {language === "ar"
+                    ? "حفظ كعرض سعر (بدون خصم المخزون)"
+                    : language === "fr"
+                      ? "Enregistrer comme devis (sans déduire le stock)"
+                      : "Save as Quote (no stock deduction)"}
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </div>
@@ -1140,6 +1206,12 @@ export default function SalesPage() {
 
       <ZReportDialog shiftId={zReportShiftId} onClose={() => setZReportShiftId(null)} />
       <SaleErpDialog sale={erpSale} onClose={() => setErpSale(null)} products={products} />
+      <SalesQuotesDialog
+        open={quotesOpen}
+        onOpenChange={setQuotesOpen}
+        canCreate={canCreate}
+        onConverted={(saleId) => setReceiptSaleId(saleId)}
+      />
     </div>
   );
 }

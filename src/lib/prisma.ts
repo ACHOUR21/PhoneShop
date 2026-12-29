@@ -408,6 +408,25 @@ function migrate(db: DatabaseSync) {
       intent TEXT NOT NULL DEFAULT 'general', responseSummary TEXT,
       createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS SupplierReturn (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      supplierId TEXT NOT NULL REFERENCES Supplier(id) ON DELETE CASCADE,
+      returnNumber TEXT NOT NULL UNIQUE, productId TEXT NOT NULL REFERENCES Product(id),
+      quantity INTEGER NOT NULL DEFAULT 1, unitCost REAL NOT NULL DEFAULT 0,
+      totalAmount REAL NOT NULL DEFAULT 0, reason TEXT NOT NULL,
+      createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS SalesQuote (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      quoteNumber TEXT NOT NULL UNIQUE, customerId TEXT REFERENCES Customer(id),
+      branch TEXT NOT NULL DEFAULT 'Main', saleType TEXT NOT NULL DEFAULT 'RETAIL',
+      itemsJson TEXT NOT NULL DEFAULT '[]', subtotal REAL NOT NULL DEFAULT 0,
+      discount REAL NOT NULL DEFAULT 0, tax REAL NOT NULL DEFAULT 0,
+      total REAL NOT NULL DEFAULT 0, validUntil TEXT,
+      status TEXT NOT NULL DEFAULT 'DRAFT', convertedSaleId TEXT,
+      notes TEXT, createdById TEXT REFERENCES User(id),
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_branch_tenant ON Branch(tenantId);
@@ -424,6 +443,9 @@ function migrate(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_cash_reg_tenant ON CashRegister(tenantId);
     CREATE INDEX IF NOT EXISTS idx_cash_tx_reg ON CashTransaction(registerId);
     CREATE INDEX IF NOT EXISTS idx_ai_log_tenant ON AiQueryLog(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_supplier_ret_tenant ON SupplierReturn(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_supplier_ret_sup ON SupplierReturn(supplierId);
+    CREATE INDEX IF NOT EXISTS idx_sales_quote_tenant ON SalesQuote(tenantId);
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
     CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
@@ -525,6 +547,7 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "RepairService", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "Customer", "segment", "TEXT NOT NULL DEFAULT 'REGULAR'");
   ensureColumn(db, "Customer", "customValuesJson", "TEXT");
+  ensureColumn(db, "Supplier", "rating", "INTEGER NOT NULL DEFAULT 5");
 
   // Ensure default tenant, default branch, default warehouse & default cash register exist
   const nowIso = new Date().toISOString();
@@ -685,6 +708,27 @@ const MODELS: Record<string, ModelDef> = {
     dates: ["createdAt"],
     bools: [],
     relations: { user: { model: "user", fk: "userId", many: false } },
+  },
+  supplierReturn: {
+    table: "SupplierReturn",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      supplier: { model: "supplier", fk: "supplierId", many: false },
+      product: { model: "product", fk: "productId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+    },
+  },
+  salesQuote: {
+    table: "SalesQuote",
+    pk: "id",
+    dates: ["validUntil", "createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      customer: { model: "customer", fk: "customerId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+    },
   },
   branch: {
     table: "Branch",
@@ -1535,6 +1579,8 @@ export const prisma = {
   cashRegister: delegate("cashRegister"),
   cashTransaction: delegate("cashTransaction"),
   aiQueryLog: delegate("aiQueryLog"),
+  supplierReturn: delegate("supplierReturn"),
+  salesQuote: delegate("salesQuote"),
 
   async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
     const db = getDb();

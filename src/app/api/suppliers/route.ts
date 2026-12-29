@@ -53,6 +53,7 @@ export async function POST(req: NextRequest) {
         email: parsed.data.email || null,
         address: parsed.data.address || null,
         city: parsed.data.city || null,
+        rating: parsed.data.rating ?? 5,
         notes: parsed.data.notes || null,
       },
     });

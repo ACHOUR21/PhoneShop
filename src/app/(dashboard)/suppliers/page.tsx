@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CreditCard, MessageCircle, Pencil, Plus, Printer, Search, Trash2 } from "lucide-react";
+import { Building2, CreditCard, MessageCircle, Pencil, Plus, Printer, RotateCcw, Search, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -25,14 +25,35 @@ interface SupplierRow {
   city?: string;
   notes?: string;
   balance?: number;
+  rating?: number;
   createdAt: string;
   _count: { purchaseOrders: number };
 }
 
-const EMPTY = { name: "", phone: "", email: "", address: "", city: "", notes: "" };
+interface ProductOption {
+  id: string;
+  name: string;
+  sku: string;
+  quantity: number;
+  costPrice: number;
+}
+
+interface SupplierReturnRow {
+  id: string;
+  returnNumber: string;
+  quantity: number;
+  unitCost: number;
+  totalAmount: number;
+  reason: string;
+  createdAt: string;
+  product?: { id: string; name: string; sku: string };
+  createdBy?: { name: string };
+}
+
+const EMPTY = { name: "", phone: "", email: "", address: "", city: "", notes: "", rating: "5" };
 
 export default function SuppliersPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const canManage = usePermission("purchasing.manage");
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
@@ -44,6 +65,10 @@ export default function SuppliersPage() {
 
   const [paySupplier, setPaySupplier] = useState<SupplierRow | null>(null);
   const [payForm, setPayForm] = useState({ amount: "", paymentMethod: "cash", reference: "", notes: "" });
+
+  const [returnSupplier, setReturnSupplier] = useState<SupplierRow | null>(null);
+  const [returnForm, setReturnForm] = useState({ productId: "", quantity: "1", unitCost: "", reason: "" });
+  const [returnSubmitting, setReturnSubmitting] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["suppliers", search, page],
@@ -61,7 +86,19 @@ export default function SuppliersPage() {
     enabled: !!paySupplier,
   });
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const { data: returnsData, refetch: refetchReturns } = useQuery({
+    queryKey: ["supplier-returns", returnSupplier?.id],
+    queryFn: async () => (await fetch(`/api/suppliers/${returnSupplier?.id}/returns`)).json(),
+    enabled: !!returnSupplier,
+  });
+
+  const { data: productsData } = useQuery({
+    queryKey: ["products-for-supplier-return"],
+    queryFn: async () => (await fetch("/api/products?limit=200")).json(),
+    enabled: !!returnSupplier,
+  });
+
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setFormState((f) => ({ ...f, [k]: e.target.value }));
 
   function openCreate() {
@@ -79,6 +116,7 @@ export default function SuppliersPage() {
       address: s.address ?? "",
       city: s.city ?? "",
       notes: s.notes ?? "",
+      rating: String(Math.min(5, Math.max(1, Number(s.rating ?? 5)))),
     });
     setDialogOpen(true);
   }
@@ -93,13 +131,18 @@ export default function SuppliersPage() {
     });
   }
 
+  function openReturns(s: SupplierRow) {
+    setReturnSupplier(s);
+    setReturnForm({ productId: "", quantity: "1", unitCost: "", reason: "" });
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const url = editingId ? `/api/suppliers/${editingId}` : "/api/suppliers";
     const res = await fetch(url, {
       method: editingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      body: JSON.stringify({ ...form, rating: Number(form.rating) || 5 }),
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
@@ -140,6 +183,40 @@ export default function SuppliersPage() {
     queryClient.invalidateQueries({ queryKey: ["suppliers"] });
   }
 
+  async function handleRecordReturn(e: React.FormEvent) {
+    e.preventDefault();
+    if (!returnSupplier || returnSubmitting) return;
+    setReturnSubmitting(true);
+    try {
+      const res = await fetch(`/api/suppliers/${returnSupplier.id}/returns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          productId: returnForm.productId,
+          quantity: Number(returnForm.quantity) || 1,
+          unitCost: returnForm.unitCost !== "" ? Number(returnForm.unitCost) : undefined,
+          reason: returnForm.reason,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Failed" });
+        return;
+      }
+      toast.success(t("common.saved"));
+      setReturnForm({ productId: "", quantity: "1", unitCost: "", reason: "" });
+      if (d.supplier) {
+        setReturnSupplier((prev) => (prev ? { ...prev, balance: d.supplier.balance } : prev));
+      }
+      refetchReturns();
+      queryClient.invalidateQueries({ queryKey: ["suppliers"] });
+      queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["products-for-supplier-return"] });
+    } finally {
+      setReturnSubmitting(false);
+    }
+  }
+
   async function handleDelete() {
     if (!deleteId) return;
     const res = await fetch(`/api/suppliers/${deleteId}`, { method: "DELETE" });
@@ -158,6 +235,11 @@ export default function SuppliersPage() {
   const ledgerShop = paymentsData?.shop;
   const ledgerPOs: { id: string; poNumber: string; status: string; subtotal: number; createdAt: string }[] =
     paymentsData?.purchaseOrders ?? [];
+  const returnRows: SupplierReturnRow[] = returnsData?.data ?? [];
+  const productOptions: ProductOption[] = productsData?.data ?? [];
+  const selectedReturnProduct = productOptions.find((p) => p.id === returnForm.productId);
+  const returnUnitCost = returnForm.unitCost !== "" ? Number(returnForm.unitCost) || 0 : Number(selectedReturnProduct?.costPrice ?? 0);
+  const returnTotalPreview = Math.max(0, (Number(returnForm.quantity) || 0) * returnUnitCost);
 
   return (
     <div>
@@ -214,6 +296,7 @@ export default function SuppliersPage() {
             </TableHeader>
             <TableBody>
               {suppliers.map((s) => {
+                const rating = Math.min(5, Math.max(1, Number(s.rating ?? 5)));
                 const waUrl = buildWhatsAppUrl(
                   s.phone,
                   `${s.name} — ${t("suppliers.balance")}: ${formatCurrency(Number(s.balance ?? 0))}`
@@ -221,18 +304,27 @@ export default function SuppliersPage() {
                 return (
                   <TableRow key={s.id}>
                     <TableCell>
-                      <p className="font-medium">{s.name}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="font-medium">{s.name}</p>
+                        <span
+                          className="inline-flex items-center gap-0.5 text-amber-500 text-xs font-medium tabular-nums"
+                          title={`${rating}/5`}
+                        >
+                          <Star className="size-3 fill-amber-500" />
+                          {rating}
+                        </span>
+                      </div>
                       {s.email && <p className="text-xs text-muted-foreground">{s.email}</p>}
                     </TableCell>
                     <TableCell dir="ltr" className="text-start">{s.phone ?? "—"}</TableCell>
                     <TableCell>{s.city ?? "—"}</TableCell>
-                    <TableCell>{s._count?.purchaseOrders ?? 0}</TableCell>
+                    <TableCell className="tabular-nums">{s._count?.purchaseOrders ?? 0}</TableCell>
                     <TableCell>
-                      <Badge variant={Number(s.balance ?? 0) > 0 ? "warning" : "success"}>
+                      <Badge variant={Number(s.balance ?? 0) > 0 ? "warning" : "success"} className="tabular-nums">
                         {formatCurrency(Number(s.balance ?? 0))}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-xs">{formatDate(s.createdAt)}</TableCell>
+                    <TableCell className="text-xs tabular-nums">{formatDate(s.createdAt)}</TableCell>
                     <TableCell>
                       <div className="flex gap-1">
                         {waUrl && (
@@ -244,6 +336,14 @@ export default function SuppliersPage() {
                         )}
                         <Button size="icon-sm" variant="ghost" title={t("suppliers.payments")} onClick={() => openPayments(s)}>
                           <CreditCard className="size-4 text-primary" />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          title={language === "ar" ? "مرتجعات المورد" : language === "fr" ? "Retours fournisseur" : "Supplier Returns"}
+                          onClick={() => openReturns(s)}
+                        >
+                          <RotateCcw className="size-4 text-amber-600" />
                         </Button>
                         {canManage && (
                           <>
@@ -297,9 +397,21 @@ export default function SuppliersPage() {
               <Input value={form.city} onChange={set("city")} />
             </div>
           </div>
-          <div className="space-y-1">
-            <Label>{t("common.address")}</Label>
-            <Input value={form.address} onChange={set("address")} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>{t("common.address")}</Label>
+              <Input value={form.address} onChange={set("address")} />
+            </div>
+            <div className="space-y-1">
+              <Label>{language === "ar" ? "تقييم المورد" : language === "fr" ? "Évaluation" : "Rating"}</Label>
+              <Select value={form.rating} onChange={set("rating")}>
+                <option value="5">★★★★★ (5/5)</option>
+                <option value="4">★★★★☆ (4/5)</option>
+                <option value="3">★★★☆☆ (3/5)</option>
+                <option value="2">★★☆☆☆ (2/5)</option>
+                <option value="1">★☆☆☆☆ (1/5)</option>
+              </Select>
+            </div>
           </div>
           <div className="space-y-1">
             <Label>{t("common.notes")}</Label>
@@ -438,6 +550,122 @@ export default function SuppliersPage() {
               <Printer className="size-4" />
               {t("suppliers.printStatement")}
             </Button>
+          </DialogFooter>
+        </div>
+      </Dialog>
+
+      {/* Supplier Returns Dialog */}
+      <Dialog open={!!returnSupplier} onOpenChange={(o) => !o && setReturnSupplier(null)} className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>
+            {language === "ar" ? "مرتجعات المورد" : language === "fr" ? "Retours fournisseur" : "Supplier Returns"} — {returnSupplier?.name}
+          </DialogTitle>
+          <DialogDescription>
+            {t("suppliers.balance")}:{" "}
+            <span className="font-bold text-foreground tabular-nums">{formatCurrency(Number(returnSupplier?.balance ?? 0))}</span>
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4">
+          {canManage && (
+            <form onSubmit={handleRecordReturn} className="grid gap-3 rounded-lg border bg-muted/30 p-3 sm:grid-cols-2">
+              <div className="space-y-1 sm:col-span-2">
+                <Label>{language === "ar" ? "المنتج المرتجع *" : language === "fr" ? "Produit retourné *" : "Returned Product *"}</Label>
+                <Select
+                  value={returnForm.productId}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    const found = productOptions.find((p) => p.id === pid);
+                    setReturnForm((f) => ({
+                      ...f,
+                      productId: pid,
+                      unitCost: found ? String(found.costPrice) : f.unitCost,
+                    }));
+                  }}
+                  required
+                >
+                  <option value="">{language === "ar" ? "— اختر منتجاً —" : language === "fr" ? "— Sélectionner —" : "— Select product —"}</option>
+                  {productOptions.map((p) => (
+                    <option key={p.id} value={p.id} disabled={p.quantity <= 0}>
+                      {p.name} ({p.sku}) — {t("common.quantity")}: {p.quantity}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label>{t("common.quantity")} *</Label>
+                <Input
+                  type="number"
+                  min="1"
+                  max={selectedReturnProduct?.quantity || undefined}
+                  value={returnForm.quantity}
+                  onChange={(e) => setReturnForm((f) => ({ ...f, quantity: e.target.value }))}
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>{language === "ar" ? "سعر التكلفة للوحدة" : language === "fr" ? "Coût unitaire" : "Unit Cost"}</Label>
+                <Input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={returnForm.unitCost}
+                  onChange={(e) => setReturnForm((f) => ({ ...f, unitCost: e.target.value }))}
+                  placeholder={selectedReturnProduct ? String(selectedReturnProduct.costPrice) : "0"}
+                />
+              </div>
+              <div className="space-y-1 sm:col-span-2">
+                <Label>{language === "ar" ? "سبب الإرجاع *" : language === "fr" ? "Motif du retour *" : "Return Reason *"}</Label>
+                <Input
+                  value={returnForm.reason}
+                  onChange={(e) => setReturnForm((f) => ({ ...f, reason: e.target.value }))}
+                  minLength={3}
+                  required
+                  placeholder={language === "ar" ? "مثال: سلعة تالفة أو غير مطابقة للمواصفات" : "Defective or non-conforming batch"}
+                />
+              </div>
+              <div className="sm:col-span-2 flex items-center justify-between border-t pt-2.5 text-xs">
+                <span className="text-muted-foreground">
+                  {language === "ar" ? "الخصم من رصيد المورد:" : language === "fr" ? "Crédit fournisseur :" : "Supplier credit:"}{" "}
+                  <strong className="text-foreground tabular-nums">{formatCurrency(returnTotalPreview)}</strong>
+                </span>
+                <Button type="submit" size="sm" disabled={returnSubmitting || !returnForm.productId || returnForm.reason.trim().length < 3}>
+                  <RotateCcw className="size-4" />
+                  {language === "ar" ? "تأكيد الإرجاع للمورد" : language === "fr" ? "Enregistrer le retour" : "Record Return"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-muted-foreground">
+              {language === "ar" ? "سجل المرتجعات السابقة" : language === "fr" ? "Historique des retours" : "Returns History"} ({returnRows.length})
+            </p>
+            <div className="max-h-60 space-y-2 overflow-y-auto text-sm">
+              {returnRows.map((r) => (
+                <div key={r.id} className="flex items-start justify-between gap-2 rounded-lg border p-2.5">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-semibold" dir="ltr">{r.returnNumber}</span>
+                      <span className="font-medium truncate">{r.product?.name ?? "—"}</span>
+                      <Badge variant="secondary" className="tabular-nums">×{r.quantity}</Badge>
+                    </div>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{r.reason}</p>
+                  </div>
+                  <div className="text-end shrink-0">
+                    <p className="font-bold text-amber-600 tabular-nums">-{formatCurrency(r.totalAmount)}</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">{formatDateTime(r.createdAt)}</p>
+                    {r.createdBy?.name && <p className="text-[11px] text-muted-foreground">{r.createdBy.name}</p>}
+                  </div>
+                </div>
+              ))}
+              {returnRows.length === 0 && (
+                <p className="py-4 text-center text-xs text-muted-foreground">{t("common.noResults")}</p>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReturnSupplier(null)}>{t("common.close")}</Button>
           </DialogFooter>
         </div>
       </Dialog>

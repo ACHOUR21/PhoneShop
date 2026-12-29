@@ -51,6 +51,13 @@ let searchGET: typeof import("@/app/api/search/route").GET;
 let customersGET: typeof import("@/app/api/customers/route").GET;
 let customerPATCH: typeof import("@/app/api/customers/[id]/route").PATCH;
 let reportsSummaryGET: typeof import("@/app/api/reports/summary/route").GET;
+let suppliersPOST: typeof import("@/app/api/suppliers/route").POST;
+let supplierPATCH: typeof import("@/app/api/suppliers/[id]/route").PATCH;
+let supplierReturnsGET: typeof import("@/app/api/suppliers/[id]/returns/route").GET;
+let supplierReturnsPOST: typeof import("@/app/api/suppliers/[id]/returns/route").POST;
+let salesQuotesGET: typeof import("@/app/api/sales/quotes/route").GET;
+let salesQuotesPOST: typeof import("@/app/api/sales/quotes/route").POST;
+let salesQuoteConvertPOST: typeof import("@/app/api/sales/quotes/[id]/convert/route").POST;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -107,6 +114,15 @@ beforeAll(async () => {
   dashboardStatsGET = (await import("@/app/api/dashboard/stats/route")).GET;
   searchGET = (await import("@/app/api/search/route")).GET;
   reportsSummaryGET = (await import("@/app/api/reports/summary/route")).GET;
+  suppliersPOST = (await import("@/app/api/suppliers/route")).POST;
+  supplierPATCH = (await import("@/app/api/suppliers/[id]/route")).PATCH;
+  const supRetRoute = await import("@/app/api/suppliers/[id]/returns/route");
+  supplierReturnsGET = supRetRoute.GET;
+  supplierReturnsPOST = supRetRoute.POST;
+  const sqRoute = await import("@/app/api/sales/quotes/route");
+  salesQuotesGET = sqRoute.GET;
+  salesQuotesPOST = sqRoute.POST;
+  salesQuoteConvertPOST = (await import("@/app/api/sales/quotes/[id]/convert/route")).POST;
 });
 
 afterAll(async () => {
@@ -798,5 +814,142 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     if (repLimited.topProducts.length > 0) {
       expect(repLimited.topProducts[0].profit).toBeNull();
     }
+  });
+
+  it("9. Wave 2.4: Supplier Ratings, Atomic Supplier Returns & Commercial Sales Quotations (Zero-Deduction -> 1-Click Conversion)", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // 1. Create Supplier with rating 4, PATCH rating to 5, seed payable balance of 10,000 DZD
+    const supCreateRes = await suppliersPOST(
+      jsonReq("http://localhost/api/suppliers", "POST", {
+        name: "موزع الألبان الوطني",
+        phone: "0550778899",
+        rating: 4,
+      }),
+    );
+    expect(supCreateRes.status).toBe(201);
+    const createdSup = (await supCreateRes.json()).supplier;
+    expect(createdSup.rating).toBe(4);
+
+    const supPatchRes = await supplierPATCH(
+      jsonReq(`http://localhost/api/suppliers/${createdSup.id}`, "PATCH", { rating: 5 }),
+      { params: Promise.resolve({ id: createdSup.id }) },
+    );
+    expect(supPatchRes.status).toBe(200);
+    expect((await supPatchRes.json()).supplier.rating).toBe(5);
+
+    await prisma.supplier.update({ where: { id: createdSup.id }, data: { balance: 10000 } });
+
+    // Create a dedicated product with stock = 10, costPrice = 1200, sellPrice = 2000
+    const prodRes = await productsPOST(
+      jsonReq("http://localhost/api/products", "POST", {
+        name: "جبن طبيعي فاخر",
+        sku: "GRO-CHS-24",
+        category: "dairy",
+        costPrice: 1200,
+        sellPrice: 2000,
+        quantity: 10,
+        minStock: 2,
+      }),
+    );
+    expect(prodRes.status).toBe(201);
+    const cheeseProd = (await prodRes.json()).product;
+
+    // 2. Atomic Supplier Return of 3 units -> stock 10 -> 7, supplier balance 10000 -> 6400
+    const sretRes = await supplierReturnsPOST(
+      jsonReq(`http://localhost/api/suppliers/${createdSup.id}/returns`, "POST", {
+        productId: cheeseProd.id,
+        quantity: 3,
+        unitCost: 1200,
+        reason: "عبوات منتفخة عند الاستلام",
+      }),
+      { params: Promise.resolve({ id: createdSup.id }) },
+    );
+    expect(sretRes.status).toBe(201);
+    const sretJson = await sretRes.json();
+    expect(sretJson.record.returnNumber.startsWith("SRET-")).toBe(true);
+    expect(sretJson.record.totalAmount).toBe(3600);
+    expect(sretJson.supplier.balance).toBe(6400);
+    expect(sretJson.productAfterQty).toBe(7);
+
+    const cheeseAfterReturn = await prisma.product.findUnique({ where: { id: cheeseProd.id } });
+    expect(cheeseAfterReturn?.quantity).toBe(7);
+
+    const supRetList = await (
+      await supplierReturnsGET(new NextRequest(`http://localhost/api/suppliers/${createdSup.id}/returns`), {
+        params: Promise.resolve({ id: createdSup.id }),
+      })
+    ).json();
+    expect(supRetList.data.length).toBe(1);
+
+    // Insufficient stock return must fail with 422
+    const overRet = await supplierReturnsPOST(
+      jsonReq(`http://localhost/api/suppliers/${createdSup.id}/returns`, "POST", {
+        productId: cheeseProd.id,
+        quantity: 50,
+        reason: "كمية زائدة عن المخزون",
+      }),
+      { params: Promise.resolve({ id: createdSup.id }) },
+    );
+    expect(overRet.status).toBe(422);
+
+    // 3. Commercial Sales Quotation -> MUST NOT deduct stock!
+    const quoteRes = await salesQuotesPOST(
+      jsonReq("http://localhost/api/sales/quotes", "POST", {
+        customerId: groceryCustomerId,
+        saleType: "WHOLESALE",
+        discount: 0,
+        tax: 0,
+        items: [{ productId: cheeseProd.id, name: cheeseProd.name, quantity: 4, unitPrice: 2000 }],
+        notes: "عرض سعر جملة صالح 15 يوماً",
+      }),
+    );
+    expect(quoteRes.status).toBe(201);
+    const quoteJson = await quoteRes.json();
+    expect(quoteJson.quoteNumber.startsWith("QUO-")).toBe(true);
+    expect(quoteJson.status).toBe("DRAFT");
+    expect(quoteJson.total).toBe(8000);
+
+    // Stock MUST remain 7 after creating quote!
+    expect((await prisma.product.findUnique({ where: { id: cheeseProd.id } }))?.quantity).toBe(7);
+
+    const quotesList = await (await salesQuotesGET(new NextRequest("http://localhost/api/sales/quotes"))).json();
+    expect(quotesList.data.some((q: { id: string }) => q.id === quoteJson.id)).toBe(true);
+
+    // 4. 1-Click Quote -> Sale Conversion: deducts stock ONCE (7 -> 3) and marks quote CONVERTED
+    const convRes = await salesQuoteConvertPOST(
+      jsonReq(`http://localhost/api/sales/quotes/${quoteJson.id}/convert`, "POST", { paymentMethod: "cash" }),
+      { params: Promise.resolve({ id: quoteJson.id }) },
+    );
+    expect(convRes.status).toBe(201);
+    const convJson = await convRes.json();
+    expect(convJson.sale.total).toBe(8000);
+    expect(convJson.quote.status).toBe("CONVERTED");
+    expect(convJson.quote.convertedSaleId).toBe(convJson.sale.id);
+    expect((await prisma.product.findUnique({ where: { id: cheeseProd.id } }))?.quantity).toBe(3);
+
+    // Double-conversion guard -> HTTP 409, stock stays 3!
+    const doubleConv = await salesQuoteConvertPOST(
+      jsonReq(`http://localhost/api/sales/quotes/${quoteJson.id}/convert`, "POST", { paymentMethod: "cash" }),
+      { params: Promise.resolve({ id: quoteJson.id }) },
+    );
+    expect(doubleConv.status).toBe(409);
+    expect((await prisma.product.findUnique({ where: { id: cheeseProd.id } }))?.quantity).toBe(3);
+
+    // 5. Cross-tenant isolation check: Apparel owner CANNOT access Grocery supplier returns or quote conversion
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const crossRet = await supplierReturnsGET(new NextRequest(`http://localhost/api/suppliers/${createdSup.id}/returns`), {
+      params: Promise.resolve({ id: createdSup.id }),
+    });
+    expect(crossRet.status).toBe(404);
+    const crossQuoteConv = await salesQuoteConvertPOST(
+      jsonReq(`http://localhost/api/sales/quotes/${quoteJson.id}/convert`, "POST", { paymentMethod: "cash" }),
+      { params: Promise.resolve({ id: quoteJson.id }) },
+    );
+    expect(crossQuoteConv.status).toBe(404);
   });
 });

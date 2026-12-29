@@ -273,3 +273,21 @@ Work Log:
   - Updated /api/customers, /api/customers/[id], and /customers UI with segment filter, VIP/Wholesale/Corporate badges, segment selector, and CustomFieldsInputs (entityType="customer").
 - Global Command Search UI (src/components/layout/command-search.tsx): Added quick Treasury & AI shortcuts and live tenant-isolated Warehouses & Cash Registers result sections.
 - Verification: Expanded src/__tests__/smart-erp.test.ts (Test 8); verified 128/128 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build (79 routes).
+---
+Task ID: v2.4-supplier-returns-sales-quotes-treasury-vouchers
+Agent: Antigravity
+Task: Supplier Ratings & Atomic Supplier Returns, Commercial Sales Quotations (Proforma -> 1-Click Sale Conversion) & Printable Treasury Receipt/Payment Vouchers
+
+Work Log:
+- Supplier Ratings & Atomic Supplier Returns:
+  - Extended Supplier model (prisma/schema.prisma + idempotent ensureColumn in src/lib/prisma.ts) with rating (1-5) and added SupplierReturn model + indexes + relations.
+  - Updated /api/suppliers, /api/suppliers/[id], and src/lib/validators.ts to persist and update supplier ratings (clamped 1-5).
+  - Built GET/POST /api/suppliers/[id]/returns executing atomic $transaction stock deduction (with insufficient-stock 422 guard), documented StockMovement ledger entry, Supplier.balance credit, and AuditLog.
+  - Upgraded /suppliers UI with star rating badges, 1-5 rating selector in Create/Edit modal, and interactive Supplier Returns dialog with live credit preview and returns history.
+- Commercial Sales Quotations & Proforma Invoices:
+  - Added SalesQuote model to prisma/schema.prisma and src/lib/prisma.ts (zero stock deduction on creation).
+  - Built GET/POST /api/sales/quotes and atomic POST /api/sales/quotes/[id]/convert (converting quotes to real Sale invoices inside $transaction with StockMovement deduction, tenant allowNegativeStock enforcement, and HTTP 409 double-conversion guard).
+  - Built SalesQuotesDialog (src/components/erp/sales-quotes-dialog.tsx) with printable Devis / Facture Proforma (using Algerian amount-in-words) and 1-click Convert to Sale; wired "Save as Quote" and "Quotes" actions into /sales POS.
+- Printable Treasury Receipt & Payment Vouchers:
+  - Added Print action per CashTransaction row in /treasury opening a branded printable Receipt Voucher (سند قبض), Payment Voucher (سند دفع), or Transfer Voucher (سند تحويل خزينة) with reference, register, balance before/after, amount in words (AR/FR), actor, and signature lines.
+- Verification: Expanded src/__tests__/smart-erp.test.ts (Test 9) verifying Supplier Ratings, atomic Supplier Returns (+ 422 stock guard + cross-tenant 404), Sales Quotations (zero stock deduction) -> 1-click conversion (+ 409 double-conversion guard + cross-tenant 404); verified 129/129 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.

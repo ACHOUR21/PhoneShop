@@ -220,6 +220,7 @@ export const supplierSchema = z.object({
   email: z.string().email().optional().or(z.literal("")),
   address: z.string().max(255).optional(),
   city: z.string().max(100).optional(),
+  rating: z.coerce.number().int().min(1).max(5).optional(),
   notes: z.string().max(1000).optional(),
 });
 

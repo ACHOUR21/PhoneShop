@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Landmark, Plus, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Landmark, Plus, Printer, Wallet } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -12,7 +12,9 @@ import { Input, Label, Select } from "@/components/ui/input";
 import { PageHeader, Skeleton } from "@/components/ui/misc";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
+import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
+import { amountToWordsAr, amountToWordsFr } from "@/lib/algerian-invoice";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
 
 interface RegisterRow {
@@ -38,12 +40,14 @@ interface CashTxRow {
 }
 
 export default function TreasuryPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const shop = useShopSettings();
   const qc = useQueryClient();
   const canManage = usePermission("treasury.manage");
 
   const [regOpen, setRegOpen] = useState(false);
   const [txOpen, setTxOpen] = useState(false);
+  const [voucherTx, setVoucherTx] = useState<CashTxRow | null>(null);
 
   const [regForm, setRegForm] = useState({ name: "", type: "SAFE", branchName: "Main", openingBalance: "0" });
   const [txForm, setTxForm] = useState({
@@ -235,20 +239,21 @@ export default function TreasuryPage() {
                     <TableHead>{t("common.type")}</TableHead>
                     <TableHead>{t("common.amount")}</TableHead>
                     <TableHead>{t("common.notes")}</TableHead>
+                    <TableHead className="text-end">{t("common.actions")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {transactions.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
                         {t("common.noData")}
                       </TableCell>
                     </TableRow>
                   ) : (
                     transactions.map((tx) => (
                       <TableRow key={tx.id}>
-                        <TableCell className="text-xs">{formatDateTime(tx.createdAt)}</TableCell>
-                        <TableCell className="font-mono text-xs">{tx.reference ?? "—"}</TableCell>
+                        <TableCell className="text-xs tabular-nums">{formatDateTime(tx.createdAt)}</TableCell>
+                        <TableCell className="font-mono text-xs" dir="ltr">{tx.reference ?? "—"}</TableCell>
                         <TableCell className="text-sm font-medium">{tx.register?.name ?? "—"}</TableCell>
                         <TableCell>
                           <Badge variant={tx.direction === "IN" ? "success" : "warning"} className="gap-1">
@@ -256,11 +261,29 @@ export default function TreasuryPage() {
                             {tx.type}
                           </Badge>
                         </TableCell>
-                        <TableCell className={`font-bold ${tx.direction === "IN" ? "text-emerald-600" : "text-destructive"}`}>
+                        <TableCell className={`font-bold tabular-nums ${tx.direction === "IN" ? "text-emerald-600" : "text-destructive"}`}>
                           {tx.direction === "IN" ? "+" : "-"}
                           {formatCurrency(tx.amount)}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">{tx.notes ?? "—"}</TableCell>
+                        <TableCell className="text-end">
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            title={
+                              tx.direction === "IN"
+                                ? language === "ar"
+                                  ? "طباعة سند قبض"
+                                  : "Print Receipt Voucher"
+                                : language === "ar"
+                                  ? "طباعة سند دفع"
+                                  : "Print Payment Voucher"
+                            }
+                            onClick={() => setVoucherTx(tx)}
+                          >
+                            <Printer className="size-4" />
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))
                   )}
@@ -377,6 +400,141 @@ export default function TreasuryPage() {
             </Button>
           </DialogFooter>
         </div>
+      </Dialog>
+
+      {/* Printable Receipt / Payment Voucher Dialog */}
+      <Dialog open={!!voucherTx} onOpenChange={(o) => !o && setVoucherTx(null)} className="max-w-xl">
+        {voucherTx && (() => {
+          const isTransfer = voucherTx.type === "TRANSFER";
+          const isIn = voucherTx.direction === "IN";
+          const voucherTitle = isTransfer
+            ? language === "ar"
+              ? "سند تحويل خزينة"
+              : language === "fr"
+                ? "BON DE TRANSFERT DE CAISSE"
+                : "TREASURY TRANSFER VOUCHER"
+            : isIn
+              ? language === "ar"
+                ? "سند قبض"
+                : language === "fr"
+                  ? "REÇU D'ENCAISSEMENT"
+                  : "CASH RECEIPT VOUCHER"
+              : language === "ar"
+                ? "سند دفع"
+                : language === "fr"
+                  ? "BON DE DÉCAISSEMENT"
+                  : "CASH PAYMENT VOUCHER";
+          const voucherRef = voucherTx.reference?.trim() || `VCH-${voucherTx.id.slice(-8).toUpperCase()}`;
+          return (
+            <div className="space-y-4">
+              <div className="space-y-4 rounded-xl border bg-background p-5 print:border-0 print:p-0">
+                <div className="flex items-start justify-between gap-4 border-b pb-4">
+                  <div>
+                    <h3 className="text-base font-extrabold tracking-tight">{shop.shopName || "PhoneShop Pro"}</h3>
+                    {shop.settings?.shop_address && (
+                      <p className="text-xs text-muted-foreground">{shop.settings.shop_address}</p>
+                    )}
+                    {shop.settings?.shop_phone && (
+                      <p className="text-xs text-muted-foreground" dir="ltr">
+                        {shop.settings.shop_phone}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-end">
+                    <p className={`text-sm font-extrabold ${isIn ? "text-emerald-600" : "text-primary"}`}>
+                      {voucherTitle}
+                    </p>
+                    <p className="font-mono text-xs font-bold" dir="ltr">
+                      {voucherRef}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      {formatDateTime(voucherTx.createdAt)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-xs">
+                  <div>
+                    <p className="text-muted-foreground">
+                      {language === "ar" ? "الصندوق / الخزينة" : language === "fr" ? "Caisse / Compte" : "Register"}
+                    </p>
+                    <p className="font-semibold text-foreground">
+                      {voucherTx.register?.name ?? "—"} ({voucherTx.register?.type ?? "POS"})
+                    </p>
+                  </div>
+                  <div className="text-end">
+                    <p className="text-muted-foreground">
+                      {language === "ar" ? "نوع العملية" : language === "fr" ? "Opération" : "Operation"}
+                    </p>
+                    <p className="font-semibold text-foreground">
+                      {voucherTx.type} ({voucherTx.direction})
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border p-4 text-center">
+                  <p className="text-xs text-muted-foreground">{t("common.amount")}</p>
+                  <p className={`mt-1 text-2xl font-extrabold tabular-nums ${isIn ? "text-emerald-600" : "text-destructive"}`}>
+                    {isIn ? "+" : "-"}
+                    {formatCurrency(voucherTx.amount)}
+                  </p>
+                  <p className="mt-2 text-xs font-medium text-foreground">
+                    {language === "ar" ? amountToWordsAr(voucherTx.amount) : amountToWordsFr(voucherTx.amount)}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 text-xs text-muted-foreground border-y py-2.5">
+                  <div>
+                    {language === "ar" ? "الرصيد قبل:" : language === "fr" ? "Solde avant :" : "Balance before:"}{" "}
+                    <strong className="text-foreground tabular-nums">{formatCurrency(voucherTx.balanceBefore)}</strong>
+                  </div>
+                  <div className="text-end">
+                    {language === "ar" ? "الرصيد بعد:" : language === "fr" ? "Solde après :" : "Balance after:"}{" "}
+                    <strong className="text-foreground tabular-nums">{formatCurrency(voucherTx.balanceAfter)}</strong>
+                  </div>
+                </div>
+
+                {(voucherTx.notes || voucherTx.user?.name) && (
+                  <div className="space-y-1 text-xs">
+                    {voucherTx.notes && (
+                      <p>
+                        <span className="text-muted-foreground">{t("common.notes")}: </span>
+                        <span className="font-medium">{voucherTx.notes}</span>
+                      </p>
+                    )}
+                    {voucherTx.user?.name && (
+                      <p>
+                        <span className="text-muted-foreground">
+                          {language === "ar" ? "بواسطة:" : language === "fr" ? "Par :" : "Recorded by:"}{" "}
+                        </span>
+                        <span className="font-medium">{voucherTx.user.name}</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-6 pt-6 text-center text-xs text-muted-foreground">
+                  <div className="border-t border-dashed pt-2">
+                    {language === "ar" ? "توقيع أمين الصندوق" : language === "fr" ? "Signature caissier" : "Cashier Signature"}
+                  </div>
+                  <div className="border-t border-dashed pt-2">
+                    {language === "ar" ? "توقيع المستلم / المسلم" : language === "fr" ? "Signature bénéficiaire" : "Counterparty Signature"}
+                  </div>
+                </div>
+              </div>
+
+              <DialogFooter className="no-print">
+                <Button variant="outline" onClick={() => setVoucherTx(null)}>
+                  {t("common.close")}
+                </Button>
+                <Button onClick={() => window.print()}>
+                  <Printer className="size-4" />
+                  {t("common.print")}
+                </Button>
+              </DialogFooter>
+            </div>
+          );
+        })()}
       </Dialog>
     </div>
   );
