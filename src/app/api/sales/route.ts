@@ -48,6 +48,8 @@ export async function GET(req: NextRequest) {
         customer: { select: { name: true, phone: true } },
         cashier: { select: { name: true } },
         items: true,
+        installments: true,
+        returns: true,
       },
       orderBy: { createdAt: "desc" },
       skip: (page - 1) * limit,
@@ -71,8 +73,24 @@ export async function POST(req: NextRequest) {
     const { subtotal, total } = calculateSaleTotals(items, discount, tax);
     const actualPaid = body.amountPaid === undefined || body.amountPaid === "" ? total : amountPaid;
     const saleStatus = actualPaid < total ? "PENDING" : "COMPLETED";
-    const invoicePrefix = (await getSetting("invoice_prefix")) || "INV";
+
+    const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId } });
+    const allowNegativeStock = Boolean(tenant?.allowNegativeStock);
+    const invoicePrefix =
+      (tenant?.invoicePrefix && String(tenant.invoicePrefix).trim()) ||
+      (await getSetting("invoice_prefix")) ||
+      "INV";
     const invoiceNumber = generateTicketNumber(invoicePrefix);
+
+    const saleType = body.saleType === "WHOLESALE" ? "WHOLESALE" : "RETAIL";
+    const orderMode = ["COUNTER", "DINE_IN", "TAKEAWAY", "DELIVERY"].includes(body.orderMode)
+      ? String(body.orderMode)
+      : "COUNTER";
+    const tableNumber = body.tableNumber ? String(body.tableNumber).trim().slice(0, 30) : null;
+    const branch = body.branch ? String(body.branch).trim().slice(0, 60) : "Main";
+    const installmentsCount = Math.min(24, Math.max(0, Math.floor(Number(body.installmentsCount) || 0)));
+    const remainingBalance = Math.max(0, total - actualPaid);
+    const useInstallments = installmentsCount >= 2 && remainingBalance > 0;
 
     const lowStockAlerts: { id: string; name: string; quantity: number; minQuantity: number }[] = [];
 
@@ -84,7 +102,9 @@ export async function POST(req: NextRequest) {
         let product = productCache.get(item.productId);
         if (!product) {
           const found = await tx.product.findUnique({ where: { id: item.productId } });
-          if (!found) throw new Error(`NOT_FOUND:${item.name}`);
+          if (!found || (found.tenantId && found.tenantId !== auth.tenantId)) {
+            throw new Error(`NOT_FOUND:${item.name}`);
+          }
           product = {
             id: found.id,
             name: found.name,
@@ -93,7 +113,7 @@ export async function POST(req: NextRequest) {
           };
           productCache.set(item.productId, product);
         }
-        if (product.quantity < item.quantity) {
+        if (!allowNegativeStock && product.quantity < item.quantity) {
           throw new Error(`LOW_STOCK:${product.name}:${product.quantity}`);
         }
         product.quantity -= item.quantity;
@@ -101,15 +121,20 @@ export async function POST(req: NextRequest) {
 
       // Attach currently open cash shift if any
       const openShift = await tx.cashShift.findFirst({
-        where: { userId: auth.userId, status: "OPEN" },
+        where: { tenantId: auth.tenantId, userId: auth.userId, status: "OPEN" },
         orderBy: { openedAt: "desc" },
       });
 
       const created = await tx.sale.create({
         data: {
           tenantId: auth.tenantId,
+          branch,
           invoiceNumber,
           customerId: customerId || null,
+          saleType,
+          orderMode,
+          tableNumber,
+          installmentPlan: useInstallments,
           subtotal,
           discount,
           tax,
@@ -132,6 +157,30 @@ export async function POST(req: NextRequest) {
         },
         include: { items: true, customer: { select: { name: true, phone: true } }, cashier: { select: { name: true } } },
       });
+
+      // Generate installment schedule when sale uses installment plan
+      if (useInstallments) {
+        const baseAmount = Math.floor((remainingBalance / installmentsCount) * 100) / 100;
+        let allocated = 0;
+        for (let idx = 1; idx <= installmentsCount; idx++) {
+          const isLast = idx === installmentsCount;
+          const amt = isLast ? Math.round((remainingBalance - allocated) * 100) / 100 : baseAmount;
+          allocated += amt;
+          const due = new Date();
+          due.setMonth(due.getMonth() + idx);
+          await tx.saleInstallment.create({
+            data: {
+              tenantId: auth.tenantId,
+              saleId: created.id,
+              installmentNo: idx,
+              dueDate: due,
+              amount: amt,
+              paidAmount: 0,
+              status: "PENDING",
+            },
+          });
+        }
+      }
 
       // Deduct stock + log StockMovement + mark IMEI sold if provided
       for (const item of items) {

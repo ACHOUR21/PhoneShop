@@ -4,11 +4,14 @@
 // ============================================================
 
 export type PlanCode = "STARTER" | "PRO" | "BUSINESS";
+export type CanonicalPlanTier = "FREE" | "SILVER" | "GOLD";
+export type AnyPlanCode = PlanCode | CanonicalPlanTier;
 export type BillingCycle = "MONTHLY" | "YEARLY";
 export type SubscriptionStatus = "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED";
 
 export interface SaasPlanDefinition {
   code: PlanCode;
+  tier: CanonicalPlanTier;
   monthlyPriceDzd: number;
   yearlyPriceDzd: number;
   maxBranches: number | null;       // null = unlimited
@@ -17,12 +20,16 @@ export interface SaasPlanDefinition {
   whiteLabelTracking: boolean;
   interBranchTransfer: boolean;
   advancedAnalytics: boolean;
+  aiAssistant: boolean;
+  customRoles: boolean;
+  customFields: boolean;
   prioritySupport: boolean;
 }
 
 export const SAAS_PLANS: Record<PlanCode, SaasPlanDefinition> = {
   STARTER: {
     code: "STARTER",
+    tier: "FREE",
     monthlyPriceDzd: 0,
     yearlyPriceDzd: 0,
     maxBranches: 1,
@@ -31,10 +38,14 @@ export const SAAS_PLANS: Record<PlanCode, SaasPlanDefinition> = {
     whiteLabelTracking: false,
     interBranchTransfer: false,
     advancedAnalytics: false,
+    aiAssistant: false,
+    customRoles: false,
+    customFields: false,
     prioritySupport: false,
   },
   PRO: {
     code: "PRO",
+    tier: "SILVER",
     monthlyPriceDzd: 3500,
     yearlyPriceDzd: 35000,
     maxBranches: 1,
@@ -43,10 +54,14 @@ export const SAAS_PLANS: Record<PlanCode, SaasPlanDefinition> = {
     whiteLabelTracking: true,
     interBranchTransfer: false,
     advancedAnalytics: true,
+    aiAssistant: false,
+    customRoles: true,
+    customFields: true,
     prioritySupport: false,
   },
   BUSINESS: {
     code: "BUSINESS",
+    tier: "GOLD",
     monthlyPriceDzd: 7900,
     yearlyPriceDzd: 79000,
     maxBranches: null,
@@ -55,6 +70,9 @@ export const SAAS_PLANS: Record<PlanCode, SaasPlanDefinition> = {
     whiteLabelTracking: true,
     interBranchTransfer: true,
     advancedAnalytics: true,
+    aiAssistant: true,
+    customRoles: true,
+    customFields: true,
     prioritySupport: true,
   },
 };
@@ -65,12 +83,29 @@ export const SAAS_PLAN_LIST: SaasPlanDefinition[] = [
   SAAS_PLANS.BUSINESS,
 ];
 
-export function getPlanDefinition(code?: string | null): SaasPlanDefinition {
-  const upper = String(code ?? "STARTER").toUpperCase() as PlanCode;
-  return SAAS_PLANS[upper] ?? SAAS_PLANS.STARTER;
+const TIER_TO_PLAN: Record<string, PlanCode> = {
+  FREE: "STARTER",
+  STARTER: "STARTER",
+  SILVER: "PRO",
+  PRO: "PRO",
+  GOLD: "BUSINESS",
+  BUSINESS: "BUSINESS",
+};
+
+export function toInternalPlanCode(code?: string | null): PlanCode {
+  const upper = String(code ?? "STARTER").toUpperCase();
+  return TIER_TO_PLAN[upper] ?? "STARTER";
 }
 
-export function getPlanPrice(code: PlanCode, cycle: BillingCycle): number {
+export function normalizePlanCode(code?: string | null): CanonicalPlanTier {
+  return getPlanDefinition(code).tier;
+}
+
+export function getPlanDefinition(code?: string | null): SaasPlanDefinition {
+  return SAAS_PLANS[toInternalPlanCode(code)];
+}
+
+export function getPlanPrice(code: AnyPlanCode, cycle: BillingCycle): number {
   const plan = getPlanDefinition(code);
   return cycle === "YEARLY" ? plan.yearlyPriceDzd : plan.monthlyPriceDzd;
 }

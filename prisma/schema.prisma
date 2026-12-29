@@ -16,15 +16,21 @@ model Tenant {
   id                 String    @id @default(cuid())
   slug               String    @unique
   name               String
+  businessTypeCode   String    @default("phone_repair") // 9+ verticals catalog
   phone              String?
   email              String?
   address            String?
   city               String?
   taxId              String?   // RC / NIF / NIS / AI
   logoUrl            String?
+  primaryColor       String    @default("#2563eb")
+  accentColor        String    @default("#10b981")
+  invoicePrefix      String    @default("INV")
+  taxRate            Float     @default(0)
+  allowNegativeStock Boolean   @default(false)
   currency           String    @default("DZD")
   defaultLanguage    String    @default("ar")
-  planCode           String    @default("STARTER") // STARTER | PRO | BUSINESS
+  planCode           String    @default("STARTER") // STARTER(FREE) | PRO(SILVER) | BUSINESS(GOLD)
   subscriptionStatus String    @default("TRIAL")   // TRIAL | ACTIVE | PAST_DUE | SUSPENDED | CANCELLED
   trialEndsAt        DateTime?
   currentPeriodEnd   DateTime?
@@ -34,7 +40,12 @@ model Tenant {
 
   users              User[]
   branches           Branch[]
+  warehouses         Warehouse[]
   invoices           SubscriptionInvoice[]
+  modules            TenantModule[]
+  customFields       CustomFieldDefinition[]
+  customRoles        CustomRole[]
+  cashRegisters      CashRegister[]
 }
 
 model Branch {
@@ -84,7 +95,9 @@ model User {
   name                   String
   email                  String    @unique
   password               String
-  role                   String    @default("CASHIER") // ADMIN | MANAGER | TECHNICIAN | CASHIER | VIEWER
+  role                   String    @default("CASHIER") // 10 ERP roles + legacy ADMIN/MANAGER
+  customRoleId           String?
+  customRole             CustomRole? @relation(fields: [customRoleId], references: [id])
   phone                  String?
   avatar                 String?
   active                 Boolean   @default(true)
@@ -386,19 +399,25 @@ model RepairStatusHistory {
 }
 
 model Product {
-  id          String   @id @default(cuid())
-  sku         String   @unique
-  name        String
-  category    String   @default("general")
-  brand       String?
-  description String?
-  costPrice   Float    @default(0)
-  sellPrice   Float    @default(0)
-  quantity    Int      @default(0)
-  minQuantity Int      @default(5)
-  image       String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id               String   @id @default(cuid())
+  tenantId         String   @default("default-tenant")
+  sku              String   @unique
+  name             String
+  category         String   @default("general")
+  brand            String?
+  description      String?
+  unit             String   @default("piece")
+  costPrice        Float    @default(0)
+  sellPrice        Float    @default(0)
+  wholesalePrice   Float    @default(0)
+  quantity         Int      @default(0)
+  minQuantity      Int      @default(5)
+  trackBatches     Boolean  @default(false)
+  trackVariants    Boolean  @default(false)
+  customValuesJson String?
+  image            String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   saleItems       SaleItem[]
   purchaseItems   PurchaseItem[]
@@ -406,6 +425,8 @@ model Product {
   stockMovements  StockMovement[]
   serializedItems SerializedItem[]
   stockTransfers  StockTransfer[]
+  variants        ProductVariant[]
+  batches         ProductBatch[]
 }
 
 model StockMovement {
@@ -440,28 +461,36 @@ model SerializedItem {
 }
 
 model Sale {
-  id            String    @id @default(cuid())
-  invoiceNumber String    @unique
-  customerId    String?
-  customer      Customer? @relation(fields: [customerId], references: [id])
-  subtotal      Float     @default(0)
-  discount      Float     @default(0)
-  tax           Float     @default(0)
-  total         Float     @default(0)
-  paymentMethod String    @default("cash") // cash | card | transfer
-  amountPaid    Float     @default(0)
-  status        String    @default("COMPLETED") // COMPLETED | PENDING | CANCELLED | REFUNDED
-  refundReason  String?
-  refundedAt    DateTime?
-  cashierId     String?
-  cashier       User?     @relation("CashierSales", fields: [cashierId], references: [id])
-  shiftId       String?
-  shift         CashShift? @relation(fields: [shiftId], references: [id])
-  notes         String?
-  createdAt     DateTime  @default(now())
+  id              String     @id @default(cuid())
+  tenantId        String     @default("default-tenant")
+  branch          String     @default("Main")
+  invoiceNumber   String     @unique
+  customerId      String?
+  customer        Customer?  @relation(fields: [customerId], references: [id])
+  saleType        String     @default("RETAIL") // RETAIL | WHOLESALE
+  orderMode       String     @default("COUNTER") // COUNTER | DINE_IN | TAKEAWAY | DELIVERY
+  tableNumber     String?
+  installmentPlan Boolean    @default(false)
+  subtotal        Float      @default(0)
+  discount        Float      @default(0)
+  tax             Float      @default(0)
+  total           Float      @default(0)
+  paymentMethod   String     @default("cash") // cash | card | transfer
+  amountPaid      Float      @default(0)
+  status          String     @default("COMPLETED") // COMPLETED | PENDING | CANCELLED | REFUNDED
+  refundReason    String?
+  refundedAt      DateTime?
+  cashierId       String?
+  cashier         User?      @relation("CashierSales", fields: [cashierId], references: [id])
+  shiftId         String?
+  shift           CashShift? @relation(fields: [shiftId], references: [id])
+  notes           String?
+  createdAt       DateTime   @default(now())
 
   items           SaleItem[]
   serializedItems SerializedItem[]
+  installments    SaleInstallment[]
+  returns         SaleReturn[]
 }
 
 model SaleItem {
@@ -583,15 +612,19 @@ model NotificationRead {
 }
 
 model AuditLog {
-  id        String   @id @default(cuid())
-  userId    String?
-  user      User?    @relation(fields: [userId], references: [id])
-  action    String
-  entity    String
-  entityId  String?
-  details   String?
-  ip        String?
-  createdAt DateTime @default(now())
+  id          String   @id @default(cuid())
+  tenantId    String   @default("default-tenant")
+  branch      String?
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  action      String
+  entity      String
+  entityId    String?
+  beforeValue String?
+  afterValue  String?
+  details     String?
+  ip          String?
+  createdAt   DateTime @default(now())
 }
 
 model Setting {
@@ -667,6 +700,183 @@ model StockTransfer {
   receivedAt      DateTime?
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
+
+  @@index([tenantId])
+}
+
+model TenantModule {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  moduleKey  String
+  enabled    Boolean  @default(true)
+  configJson String?
+  updatedAt  DateTime @updatedAt
+
+  @@unique([tenantId, moduleKey])
+  @@index([tenantId])
+}
+
+model CustomFieldDefinition {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  entityType  String   // product | customer | sale | repair
+  fieldKey    String
+  label       String
+  fieldType   String   @default("text") // text | number | date | select | boolean
+  optionsJson String?
+  required    Boolean  @default(false)
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  @@unique([tenantId, entityType, fieldKey])
+  @@index([tenantId])
+}
+
+model CustomRole {
+  id              String   @id @default(cuid())
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  name            String
+  description     String?
+  permissionsJson String   @default("[]")
+  isSystem        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  users           User[]
+
+  @@index([tenantId])
+}
+
+model Warehouse {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchName String   @default("Main")
+  name       String
+  code       String
+  isDefault  Boolean  @default(false)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  batches    ProductBatch[]
+
+  @@index([tenantId])
+}
+
+model ProductVariant {
+  id         String   @id @default(cuid())
+  tenantId   String   @default("default-tenant")
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku        String
+  color      String?
+  size       String?
+  priceDelta Float    @default(0)
+  quantity   Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([productId])
+}
+
+model ProductBatch {
+  id          String     @id @default(cuid())
+  tenantId    String     @default("default-tenant")
+  productId   String
+  product     Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  warehouseId String?
+  warehouse   Warehouse? @relation(fields: [warehouseId], references: [id])
+  batchNumber String
+  expiryDate  DateTime?
+  quantity    Int        @default(0)
+  unitCost    Float      @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([productId])
+}
+
+model SaleInstallment {
+  id            String    @id @default(cuid())
+  tenantId      String    @default("default-tenant")
+  saleId        String
+  sale          Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  installmentNo Int       @default(1)
+  dueDate       DateTime
+  amount        Float     @default(0)
+  paidAmount    Float     @default(0)
+  status        String    @default("PENDING") // PENDING | PARTIAL | PAID | OVERDUE
+  paidAt        DateTime?
+  notes         String?
+  createdAt     DateTime  @default(now())
+
+  @@index([saleId])
+}
+
+model SaleReturn {
+  id           String   @id @default(cuid())
+  tenantId     String   @default("default-tenant")
+  saleId       String
+  sale         Sale     @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  returnNumber String   @unique
+  type         String   @default("RETURN") // RETURN | EXCHANGE
+  itemsJson    String   @default("[]")
+  refundAmount Float    @default(0)
+  reason       String
+  createdById  String?
+  createdAt    DateTime @default(now())
+
+  @@index([saleId])
+}
+
+model CashRegister {
+  id             String   @id @default(cuid())
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  branchName     String   @default("Main")
+  name           String
+  type           String   @default("POS") // POS | SAFE | BANK
+  currentBalance Float    @default(0)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  transactions   CashTransaction[]
+
+  @@index([tenantId])
+}
+
+model CashTransaction {
+  id            String       @id @default(cuid())
+  tenantId      String       @default("default-tenant")
+  registerId    String
+  register      CashRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  shiftId       String?
+  type          String       // SALE | REPAIR | EXPENSE | SUPPLIER | DEPOSIT | WITHDRAWAL | TRANSFER
+  direction     String       @default("IN") // IN | OUT
+  amount        Float        @default(0)
+  balanceBefore Float        @default(0)
+  balanceAfter  Float        @default(0)
+  reference     String?
+  notes         String?
+  userId        String?
+  createdAt     DateTime     @default(now())
+
+  @@index([registerId])
+}
+
+model AiQueryLog {
+  id              String   @id @default(cuid())
+  tenantId        String   @default("default-tenant")
+  userId          String?
+  prompt          String
+  intent          String   @default("general")
+  responseSummary String?
+  createdAt       DateTime @default(now())
 
   @@index([tenantId])
 }

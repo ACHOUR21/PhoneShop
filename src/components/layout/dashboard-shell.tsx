@@ -1,10 +1,11 @@
 "use client";
 
-import { ShieldAlert } from "lucide-react";
+import { LayoutDashboard, Menu, Package, ShieldAlert, ShoppingCart, Sparkles, Wrench } from "lucide-react";
 import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { useTenantContext } from "@/hooks/use-tenant-context";
 import { useTranslation } from "@/hooks/use-translation";
 import { permissionForRoute, hasPermission } from "@/lib/rbac";
 import { Header } from "./header";
@@ -14,6 +15,7 @@ import { Sidebar } from "./sidebar";
 export function DashboardShell({ children }: { children: ReactNode }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { t } = useTranslation();
+  const { hasModule, primaryColor } = useTenantContext();
   const pathname = usePathname();
   const { data: session, status } = useSession();
   const role = (session?.user as { role?: string } | undefined)?.role;
@@ -41,13 +43,47 @@ export function DashboardShell({ children }: { children: ReactNode }) {
     );
   }
 
+  const mobileLinks = [
+    { href: "/dashboard", icon: LayoutDashboard, label: t("nav.dashboard"), show: true },
+    { href: "/sales", icon: ShoppingCart, label: t("nav.sales"), show: hasModule("pos") && hasPermission(role, "sales.view") },
+    { href: "/repairs", icon: Wrench, label: t("nav.repairs"), show: hasModule("repairs") && hasPermission(role, "repairs.view") },
+    { href: "/inventory", icon: Package, label: t("nav.inventory"), show: hasModule("inventory") && hasPermission(role, "inventory.view") },
+    { href: "/ai-assistant", icon: Sparkles, label: "AI", show: hasModule("ai_assistant") && hasPermission(role, "ai.use") },
+  ].filter((l) => l.show).slice(0, 4);
+
   return (
     <div className="flex min-h-screen">
       <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <OfflineBanner />
         <Header onMenu={() => setSidebarOpen(true)} />
-        <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 pb-20 sm:p-6 lg:pb-6 max-w-7xl w-full mx-auto">{children}</main>
+        {/* Mobile Quick Bottom Bar */}
+        <nav className="fixed inset-x-0 bottom-0 z-30 flex items-center justify-around border-t bg-background/95 backdrop-blur px-2 py-1.5 lg:hidden no-print">
+          {mobileLinks.map((item) => {
+            const active = pathname === item.href || pathname.startsWith(item.href + "/");
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className="flex flex-col items-center gap-0.5 px-2 py-1 text-[11px] font-medium"
+                style={{ color: active ? primaryColor : undefined }}
+              >
+                <Icon className="size-4" />
+                <span className="truncate max-w-16">{item.label}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="flex flex-col items-center gap-0.5 px-2 py-1 text-[11px] font-medium text-muted-foreground"
+          >
+            <Menu className="size-4" />
+            <span>{t("common.more")}</span>
+          </button>
+        </nav>
       </div>
     </div>
   );

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, KeyRound, Plus, Search, ShieldOff, Users as UsersIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CustomRolesPanel } from "@/components/erp/custom-roles-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,14 +14,22 @@ import { Pagination } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTranslation } from "@/hooks/use-translation";
-import { ROLE_LIST } from "@/lib/constants";
+import { ALL_VALID_ROLES } from "@/lib/rbac";
 import { formatDateTime } from "@/lib/utils";
+
+const TENANT_ROLE_OPTIONS = ALL_VALID_ROLES.filter((r) => r !== "SUPER_ADMIN");
+
+interface CustomRoleOption {
+  id: string;
+  name: string;
+}
 
 interface UserRow {
   id: string;
   name: string;
   email: string;
   role: string;
+  customRoleId?: string | null;
   branch?: string | null;
   active: boolean;
   twoFactorEnabled: boolean;
@@ -38,7 +47,7 @@ interface AuditLogRow {
   ip?: string | null;
 }
 
-const AUDIT_ENTITIES = ["repair", "sale", "product", "cashShift", "tradeIn", "supplier", "user", "setting"];
+const AUDIT_ENTITIES = ["repair", "sale", "product", "cashShift", "tradeIn", "supplier", "user", "setting", "treasury", "tenant", "customRole"];
 
 export default function UsersPage() {
   const { t } = useTranslation();
@@ -50,7 +59,7 @@ export default function UsersPage() {
   const [selectedLog, setSelectedLog] = useState<AuditLogRow | null>(null);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER", branch: "", commissionRate: "0" });
+  const [form, setFormState] = useState({ name: "", email: "", password: "", role: "CASHIER", customRoleId: "", branch: "", commissionRate: "0" });
 
   const [resetUser, setResetUser] = useState<UserRow | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -59,6 +68,15 @@ export default function UsersPage() {
     queryKey: ["users"],
     queryFn: async () => (await fetch("/api/users")).json(),
   });
+
+  const { data: rolesData } = useQuery<{ customRoles: CustomRoleOption[] }>({
+    queryKey: ["erp-roles-options"],
+    queryFn: async () => {
+      const res = await fetch("/api/roles");
+      return res.ok ? res.json() : { customRoles: [] };
+    },
+  });
+  const customRoles = rolesData?.customRoles ?? [];
 
   const { data: auditData } = useQuery({
     queryKey: ["audit-logs", auditPage, auditSearch, auditEntity],
@@ -105,6 +123,7 @@ export default function UsersPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...form,
+        customRoleId: form.customRoleId || null,
         commissionRate: Number(form.commissionRate) || 0,
       }),
     });
@@ -115,7 +134,7 @@ export default function UsersPage() {
     }
     toast.success(t("common.saved"));
     setDialogOpen(false);
-    setFormState({ name: "", email: "", password: "", role: "CASHIER", branch: "", commissionRate: "0" });
+    setFormState({ name: "", email: "", password: "", role: "CASHIER", customRoleId: "", branch: "", commissionRate: "0" });
     queryClient.invalidateQueries({ queryKey: ["users"] });
   }
 
@@ -162,6 +181,7 @@ export default function UsersPage() {
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="mb-4">
           <TabsTrigger value="users">{t("users.title")}</TabsTrigger>
+          <TabsTrigger value="roles">{t("erp.rolesTab")}</TabsTrigger>
           <TabsTrigger value="audit">{t("audit.title")}</TabsTrigger>
         </TabsList>
 
@@ -190,11 +210,25 @@ export default function UsersPage() {
                     <TableCell className="font-medium">{u.name}</TableCell>
                     <TableCell className="text-xs" dir="ltr">{u.email}</TableCell>
                     <TableCell>
-                      <Select value={u.role} onChange={(e) => patchUser(u.id, { role: e.target.value })} className="h-8 w-36 text-xs">
-                        {ROLE_LIST.map((r) => (
-                          <option key={r} value={r}>{t(`role.${r}`)}</option>
-                        ))}
-                      </Select>
+                      <div className="flex flex-col gap-1">
+                        <Select value={u.role} onChange={(e) => patchUser(u.id, { role: e.target.value })} className="h-8 w-40 text-xs">
+                          {TENANT_ROLE_OPTIONS.map((r) => (
+                            <option key={r} value={r}>{t(`role.${r}`)}</option>
+                          ))}
+                        </Select>
+                        {customRoles.length > 0 && (
+                          <Select
+                            value={u.customRoleId ?? ""}
+                            onChange={(e) => patchUser(u.id, { customRoleId: e.target.value || null })}
+                            className="h-7 w-40 text-[11px]"
+                          >
+                            <option value="">— {t("erp.rolesTab")} —</option>
+                            {customRoles.map((cr) => (
+                              <option key={cr.id} value={cr.id}>{cr.name}</option>
+                            ))}
+                          </Select>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <Input
@@ -326,6 +360,10 @@ export default function UsersPage() {
             onPageChange={setAuditPage}
           />
         </TabsContent>
+
+        <TabsContent value="roles">
+          <CustomRolesPanel />
+        </TabsContent>
       </Tabs>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
@@ -350,7 +388,7 @@ export default function UsersPage() {
             <div className="space-y-1">
               <Label>{t("common.role")}</Label>
               <Select value={form.role} onChange={set("role")}>
-                {ROLE_LIST.map((r) => (
+                {TENANT_ROLE_OPTIONS.map((r) => (
                   <option key={r} value={r}>{t(`role.${r}`)}</option>
                 ))}
               </Select>
@@ -359,6 +397,17 @@ export default function UsersPage() {
               <Label>{t("users.commission")} (%)</Label>
               <Input type="number" min="0" max="100" value={form.commissionRate} onChange={set("commissionRate")} dir="ltr" />
             </div>
+            {customRoles.length > 0 && (
+              <div className="space-y-1 sm:col-span-2">
+                <Label>{t("erp.rolesTab")} ({t("common.optional")})</Label>
+                <Select value={form.customRoleId} onChange={set("customRoleId")}>
+                  <option value="">— {t("common.none")} —</option>
+                  {customRoles.map((cr) => (
+                    <option key={cr.id} value={cr.id}>{cr.name}</option>
+                  ))}
+                </Select>
+              </div>
+            )}
             <div className="space-y-1 sm:col-span-2">
               <Label>{t("repairs.branch")} ({t("common.optional")})</Label>
               <Input value={form.branch} onChange={set("branch")} placeholder={t("repairs.allBranches")} />

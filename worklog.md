@@ -205,3 +205,26 @@ Work Log:
 - Audit & Notification Isolation: Updated src/lib/audit.ts to record tenantId automatically and scoped /api/audit-logs to auth.tenantId (unless Super-Admin); stamped tenantId on every notification creation across repairs, sales, quotes, tracking approvals, and dashboard proactive alerts.
 - Cross-Tenant Penetration Tests: Added comprehensive zero-leak penetration test suite in src/__tests__/saas-platform.test.ts verifying 0 cross-tenant leaks across analytics, search, CSV exports, JSON backup, notifications, audit logs, and 12 direct By-ID attack vectors (all blocked with 404).
 - Verification: Verified 120/120 Vitest tests (10/10 files), prisma validate, tsc --noEmit, eslint, and next build (67 routes) passing with 0 errors.
+---
+Task ID: v2.0-smart-erp-phases-1-6
+Agent: Antigravity
+Task: Smart ERP Multi-Business Platform Evolution (Phases 0-6)
+
+Work Log:
+- Phase 0 (Audit & Architecture): Audited existing codebase and documented full Smart ERP Multi-Business Platform architecture blueprint, 48-entity ERD, 9-vertical module matrix, 10-role RBAC matrix, and QA plan.
+- Phase 1 (Core Multi-Business Foundation & Granular RBAC):
+  - Created browser-safe src/lib/business-verticals.ts (9+ business verticals, 14 toggleable ERP modules, measurement units, resolveEffectiveModules) and upgraded src/lib/saas-plans.ts with canonical FREE/SILVER/GOLD tier aliases and AI/CustomRoles/CustomFields capability flags.
+  - Expanded src/lib/rbac.ts to 33 granular permissions and 10 standard ERP roles (SUPER_ADMIN through VIEWER) + tenant-scoped CustomRole overrides enforced server-side in requirePermissionApi & requireModuleApi.
+  - Extended prisma/schema.prisma and src/lib/prisma.ts with 11 new ERP models (TenantModule, CustomFieldDefinition, CustomRole, Warehouse, ProductVariant, ProductBatch, SaleInstallment, SaleReturn, CashRegister, CashTransaction, AiQueryLog), idempotent ensureColumn migrations, auto-provisioned default Warehouse & CashRegister, and multi-column array orderBy support.
+  - Built /api/tenant, /api/tenant/modules, /api/tenant/custom-fields, /api/roles; upgraded /onboarding (9-vertical picker), adaptive Sidebar (hides disabled modules, displays vertical badge & brand color), mobile bottom navigation in DashboardShell, Settings ERP tab (BusinessConfigPanel), and Users Roles tab (CustomRolesPanel + ERP/custom role selectors).
+- Phase 2 (Multi-Business Inventory & POS Operations):
+  - Built /api/warehouses, /api/products/[id]/variants (color/size matrix with atomic parent quantity sync), and /api/products/[id]/batches (lot & expiry tracking with weighted cost & 30-day alerts).
+  - Upgraded /api/products (multi-business categories, units, wholesale pricing) and /api/sales (tenant allowNegativeStock policy, invoicePrefix, retail/wholesale, dine-in/takeaway/delivery modes, installment schedules).
+  - Built /api/sales/[id]/installments (atomic installment collection syncing Sale.amountPaid & status) and /api/sales/[id]/returns (partial returns & exchanges with documented StockMovement restoration/deduction).
+- Phase 3 (Multi-Register Treasury & Financial Separation):
+  - Built /api/treasury and /treasury UI supporting POS/SAFE/BANK registers, immutable CashTransaction ledger, inter-register transfers, overdraft protection, and strict 3-way financial separation (Billed Sales vs Net Cashflow vs Accounting Net Profit gated behind profits.view).
+- Phase 4 (Permission-Aware AI Business Assistant):
+  - Built src/lib/ai-analyst.ts, /api/ai/ask (module & plan gated via requireModuleApi("ai_assistant", "ai.use")), and /ai-assistant UI delivering zero-hallucination, tenant-isolated, RBAC-enforced natural language analysis in AR/FR/EN (top profitable products, reorder suggestions, dead stock, customer debts, financial summary, anomaly detection) with AiQueryLog audit & CSV export.
+- Phase 5 & 6 (SaaS Polish, QA & Verification):
+  - Added FREE/SILVER/GOLD aliases in /api/billing & /billing UI, ERP role translations across ar.ts/fr.ts/en.ts, and comprehensive E2E test suite src/__tests__/smart-erp.test.ts.
+  - Verified 126/126 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint, and clean next build (79 routes) passing with 0 errors.

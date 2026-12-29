@@ -27,12 +27,27 @@ export async function GET(req: NextRequest) {
 
   const all = await prisma.product.findMany({
     where,
+    include: {
+      variants: true,
+      batches: true,
+    },
     orderBy: { updatedAt: "desc" },
   });
   const filtered = lowStock ? all.filter((p) => p.quantity <= p.minQuantity) : all;
   const total = filtered.length;
   const data = filtered.slice((page - 1) * limit, page * limit);
   const stockValue = filtered.reduce((s, p) => s + p.quantity * p.costPrice, 0);
+
+  const now = Date.now();
+  const soonMs = now + 30 * 86_400_000;
+  let expiringBatchesCount = 0;
+  for (const p of all) {
+    for (const b of (p.batches ?? []) as { expiryDate?: Date | string | null; quantity: number }[]) {
+      if (b.quantity > 0 && b.expiryDate && new Date(b.expiryDate).getTime() <= soonMs) {
+        expiringBatchesCount += 1;
+      }
+    }
+  }
 
   return ok({
     data,
@@ -41,6 +56,7 @@ export async function GET(req: NextRequest) {
     total,
     totalPages: Math.max(1, Math.ceil(total / limit)),
     stockValue,
+    expiringBatchesCount,
   });
 }
 
@@ -56,6 +72,15 @@ export async function POST(req: NextRequest) {
     const existing = await prisma.product.findUnique({ where: { sku: parsed.data.sku } });
     if (existing) return fail("A product with this SKU already exists", 409);
 
+    const unit = typeof body.unit === "string" && body.unit.trim() ? body.unit.trim().slice(0, 20) : "piece";
+    const wholesalePrice = Math.max(0, Number(body.wholesalePrice) || 0);
+    const trackBatches = Boolean(body.trackBatches);
+    const trackVariants = Boolean(body.trackVariants);
+    const customValuesJson =
+      body.customValues && typeof body.customValues === "object"
+        ? JSON.stringify(body.customValues)
+        : null;
+
     const product = await prisma.$transaction(async (tx) => {
       const created = await tx.product.create({
         data: {
@@ -65,10 +90,15 @@ export async function POST(req: NextRequest) {
           category: parsed.data.category,
           brand: parsed.data.brand || null,
           description: parsed.data.description || null,
+          unit,
           costPrice: parsed.data.costPrice,
           sellPrice: parsed.data.sellPrice,
+          wholesalePrice,
           quantity: parsed.data.quantity,
           minQuantity: parsed.data.minQuantity,
+          trackBatches,
+          trackVariants,
+          customValuesJson,
         },
       });
       if (parsed.data.quantity > 0) {

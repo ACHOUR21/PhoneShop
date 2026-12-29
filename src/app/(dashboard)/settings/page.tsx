@@ -6,6 +6,7 @@ import { useSession } from "next-auth/react";
 import { useTheme } from "next-themes";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { BusinessConfigPanel } from "@/components/erp/business-config-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -282,6 +283,7 @@ export default function SettingsPage() {
           <TabsTrigger value="sessions">{t("settings.sessions")}</TabsTrigger>
           <TabsTrigger value="preferences">{t("settings.preferences")}</TabsTrigger>
           {canManageShop && <TabsTrigger value="shop">{t("settings.shop")}</TabsTrigger>}
+          {canManageShop && <TabsTrigger value="erp">{t("erp.tabTitle")}</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="profile">
@@ -504,6 +506,11 @@ export default function SettingsPage() {
                 </CardContent>
               </Card>
             </div>
+          </TabsContent>
+        )}
+        {canManageShop && (
+          <TabsContent value="erp">
+            <BusinessConfigPanel />
           </TabsContent>
         )}
       </Tabs>

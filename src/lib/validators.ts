@@ -188,13 +188,18 @@ export function validateStatusTransition(from: string, to: string): { ok: boolea
 export const productSchema = z.object({
   sku: z.string().min(1).max(50),
   name: z.string().min(2).max(200),
-  category: z.enum(PRODUCT_CATEGORIES as unknown as [string, ...string[]]).default("general"),
+  category: z.string().min(1).max(60).default("general"),
   brand: z.string().max(100).optional(),
   description: z.string().max(2000).optional(),
+  unit: z.string().max(24).optional(),
   costPrice: z.coerce.number().min(0).default(0),
   sellPrice: z.coerce.number().min(0).default(0),
+  wholesalePrice: z.coerce.number().min(0).optional(),
   quantity: z.coerce.number().int().min(0).default(0),
   minQuantity: z.coerce.number().int().min(0).default(5),
+  trackBatches: z.boolean().optional(),
+  trackVariants: z.boolean().optional(),
+  customValuesJson: z.string().max(4000).optional().nullable(),
 });
 
 export const stockAdjustmentSchema = z.object({

@@ -11,11 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { useTranslation } from "@/hooks/use-translation";
+import {
+  BUSINESS_VERTICAL_LIST,
+  type BusinessTypeCode,
+} from "@/lib/business-verticals";
 import { SAAS_PLAN_LIST, type PlanCode } from "@/lib/saas-plans";
 import { formatCurrency } from "@/lib/utils";
 
 export default function OnboardingPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [created, setCreated] = useState<{ slug: string; name: string; trackingPath: string } | null>(null);
@@ -25,6 +29,7 @@ export default function OnboardingPage() {
     email: "",
     password: "",
     shopName: "",
+    businessTypeCode: "phone_repair" as BusinessTypeCode,
     phone: "",
     city: "",
     address: "",
@@ -58,6 +63,8 @@ export default function OnboardingPage() {
     }
   }
 
+  const lang = (language as "ar" | "fr" | "en") || "ar";
+
   return (
     <div className="min-h-screen bg-gradient-to-b from-primary/5 via-background to-background">
       <header className="mx-auto flex max-w-4xl items-center justify-between p-4">
@@ -78,7 +85,7 @@ export default function OnboardingPage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 py-8">
+      <main className="mx-auto max-w-3xl px-4 py-8">
         {created ? (
           <Card className="border-emerald-500/40">
             <CardHeader className="text-center">
@@ -97,8 +104,8 @@ export default function OnboardingPage() {
                 <Link href="/login">
                   <Button>{t("landing.login")}</Button>
                 </Link>
-                <Link href={created.trackingPath}>
-                  <Button variant="outline">{t("nav.tracking")}</Button>
+                <Link href={`/shop/${created.slug}`}>
+                  <Button variant="outline">{t("saas.storefront")}</Button>
                 </Link>
               </div>
             </CardContent>
@@ -170,7 +177,41 @@ export default function OnboardingPage() {
                 )}
 
                 {step === 2 && (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
+                    <div className="space-y-1.5">
+                      <Label>{t("erp.businessType")} *</Label>
+                      <div className="grid gap-2 sm:grid-cols-3">
+                        {BUSINESS_VERTICAL_LIST.map((v) => {
+                          const selected = form.businessTypeCode === v.code;
+                          return (
+                            <button
+                              key={v.code}
+                              type="button"
+                              onClick={() => setForm((f) => ({ ...f, businessTypeCode: v.code }))}
+                              className={`rounded-xl border p-2.5 text-start transition-all ${
+                                selected
+                                  ? "border-primary bg-primary/5 ring-1 ring-primary"
+                                  : "hover:bg-muted/40"
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="size-2.5 rounded-full shrink-0"
+                                  style={{ backgroundColor: v.accentColor }}
+                                />
+                                <span className="text-xs font-bold leading-snug">
+                                  {v.label[lang] ?? v.label.ar}
+                                </span>
+                              </div>
+                              <p className="mt-1 text-[10px] text-muted-foreground line-clamp-2">
+                                {v.description[lang] ?? v.description.ar}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1">
                         <Label>{t("settings.shopName")} *</Label>
@@ -241,7 +282,9 @@ export default function OnboardingPage() {
                             }`}
                           >
                             <div className="flex items-center justify-between">
-                              <span className="font-bold">{p.code}</span>
+                              <span className="font-bold">
+                                {p.tier} <span className="text-xs text-muted-foreground">({p.code})</span>
+                              </span>
                               {p.code === "PRO" && <Badge variant="info">14d</Badge>}
                             </div>
                             <p className="mt-1 text-sm font-extrabold text-primary">
@@ -250,6 +293,11 @@ export default function OnboardingPage() {
                             <p className="mt-1 text-[11px] text-muted-foreground">
                               {t("saas.branches")}: {p.maxBranches ?? "∞"} · {t("nav.users")}: {p.maxUsers ?? "∞"}
                             </p>
+                            {p.aiAssistant && (
+                              <Badge variant="success" className="mt-1.5 text-[10px]">
+                                AI + Multi-Branch
+                              </Badge>
+                            )}
                           </button>
                         );
                       })}

@@ -4,6 +4,12 @@
 // and plan usage quotas (branches, users, monthly repairs).
 // ============================================================
 
+import {
+  getBusinessVertical,
+  resolveEffectiveModules,
+  type BusinessVerticalDefinition,
+  type ErpModuleKey,
+} from "@/lib/business-verticals";
 import { prisma } from "@/lib/prisma";
 import { getPlanDefinition, type SaasPlanDefinition } from "@/lib/saas-plans";
 
@@ -23,12 +29,18 @@ export interface TenantOverview {
     id: string;
     slug: string;
     name: string;
+    businessTypeCode?: string;
     phone?: string | null;
     email?: string | null;
     address?: string | null;
     city?: string | null;
     taxId?: string | null;
     logoUrl?: string | null;
+    primaryColor?: string;
+    accentColor?: string;
+    invoicePrefix?: string;
+    taxRate?: number;
+    allowNegativeStock?: boolean;
     currency: string;
     defaultLanguage: string;
     planCode: string;
@@ -38,6 +50,8 @@ export interface TenantOverview {
     active: boolean;
   };
   plan: SaasPlanDefinition;
+  vertical: BusinessVerticalDefinition;
+  effectiveModules: ErpModuleKey[];
   usage: TenantUsageSnapshot;
   isReadOnly: boolean;
   daysRemaining: number | null;
@@ -82,20 +96,30 @@ export async function getTenantOverview(tenantId: string): Promise<TenantOvervie
   monthStart.setDate(1);
   monthStart.setHours(0, 0, 0, 0);
 
-  const [branchesCount, usersCount, monthlyRepairsCount, customersCount, productsCount] = await Promise.all([
-    prisma.branch.count({ where: { tenantId: id, active: true } }),
-    prisma.user.count({ where: { tenantId: id, active: true } }),
-    prisma.repair.count({ where: { tenantId: id, createdAt: { gte: monthStart } } }),
-    prisma.customer.count({ where: { tenantId: id } }),
-    prisma.product.count({ where: { tenantId: id } }),
-  ]);
+  const [branchesCount, usersCount, monthlyRepairsCount, customersCount, productsCount, moduleOverrides] =
+    await Promise.all([
+      prisma.branch.count({ where: { tenantId: id, active: true } }),
+      prisma.user.count({ where: { tenantId: id, active: true } }),
+      prisma.repair.count({ where: { tenantId: id, createdAt: { gte: monthStart } } }),
+      prisma.customer.count({ where: { tenantId: id } }),
+      prisma.product.count({ where: { tenantId: id } }),
+      prisma.tenantModule.findMany({ where: { tenantId: id } }),
+    ]);
 
   const plan = getPlanDefinition(tenant.planCode);
+  const vertical = getBusinessVertical(tenant.businessTypeCode as string | undefined);
+  const effectiveModules = resolveEffectiveModules(
+    tenant.businessTypeCode as string | undefined,
+    tenant.planCode,
+    moduleOverrides as { moduleKey: string; enabled: boolean }[],
+  );
   const { isReadOnly, daysRemaining } = computeSubscriptionState(tenant);
 
   return {
     tenant,
     plan,
+    vertical,
+    effectiveModules,
     usage: {
       branchesCount,
       usersCount,

@@ -1,0 +1,643 @@
+// @vitest-environment node
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { getBusinessVertical, resolveEffectiveModules } from "@/lib/business-verticals";
+import { hasPermission } from "@/lib/rbac";
+import { normalizePlanCode, toInternalPlanCode } from "@/lib/saas-plans";
+
+process.env.DATABASE_URL = ":memory:";
+
+const mockSession = vi.hoisted(() => ({
+  current: null as null | {
+    user: { id: string; email: string; role: string; name: string; tenantId: string; isSuperAdmin?: boolean };
+  },
+}));
+
+vi.mock("next-auth", () => ({
+  getServerSession: vi.fn(async () => mockSession.current),
+}));
+
+let prisma: typeof import("@/lib/prisma").prisma;
+let onboardingPOST: typeof import("@/app/api/onboarding/route").POST;
+let tenantPATCH: typeof import("@/app/api/tenant/route").PATCH;
+let modulesGET: typeof import("@/app/api/tenant/modules/route").GET;
+let modulesPATCH: typeof import("@/app/api/tenant/modules/route").PATCH;
+let customFieldsPOST: typeof import("@/app/api/tenant/custom-fields/route").POST;
+let customFieldsGET: typeof import("@/app/api/tenant/custom-fields/route").GET;
+let rolesPOST: typeof import("@/app/api/roles/route").POST;
+let usersPOST: typeof import("@/app/api/users/route").POST;
+let warehousesGET: typeof import("@/app/api/warehouses/route").GET;
+let warehousesPOST: typeof import("@/app/api/warehouses/route").POST;
+let warehousesDELETE: typeof import("@/app/api/warehouses/route").DELETE;
+let productsGET: typeof import("@/app/api/products/route").GET;
+let productsPOST: typeof import("@/app/api/products/route").POST;
+let variantsPOST: typeof import("@/app/api/products/[id]/variants/route").POST;
+let variantsGET: typeof import("@/app/api/products/[id]/variants/route").GET;
+let batchesPOST: typeof import("@/app/api/products/[id]/batches/route").POST;
+let batchesGET: typeof import("@/app/api/products/[id]/batches/route").GET;
+let customersPOST: typeof import("@/app/api/customers/route").POST;
+let salesPOST: typeof import("@/app/api/sales/route").POST;
+let installmentsGET: typeof import("@/app/api/sales/[id]/installments/route").GET;
+let installmentsPATCH: typeof import("@/app/api/sales/[id]/installments/route").PATCH;
+let returnsPOST: typeof import("@/app/api/sales/[id]/returns/route").POST;
+let treasuryGET: typeof import("@/app/api/treasury/route").GET;
+let treasuryPOST: typeof import("@/app/api/treasury/route").POST;
+let aiAskGET: typeof import("@/app/api/ai/ask/route").GET;
+let aiAskPOST: typeof import("@/app/api/ai/ask/route").POST;
+let billingPOST: typeof import("@/app/api/billing/route").POST;
+
+function jsonReq(url: string, method: string, body?: unknown) {
+  return new NextRequest(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+}
+
+beforeAll(async () => {
+  const dbMod = await import("@/lib/prisma");
+  prisma = dbMod.prisma;
+
+  onboardingPOST = (await import("@/app/api/onboarding/route")).POST;
+  tenantPATCH = (await import("@/app/api/tenant/route")).PATCH;
+  const modRoute = await import("@/app/api/tenant/modules/route");
+  modulesGET = modRoute.GET;
+  modulesPATCH = modRoute.PATCH;
+  const cfRoute = await import("@/app/api/tenant/custom-fields/route");
+  customFieldsPOST = cfRoute.POST;
+  customFieldsGET = cfRoute.GET;
+  rolesPOST = (await import("@/app/api/roles/route")).POST;
+  usersPOST = (await import("@/app/api/users/route")).POST;
+  const whRoute = await import("@/app/api/warehouses/route");
+  warehousesGET = whRoute.GET;
+  warehousesPOST = whRoute.POST;
+  warehousesDELETE = whRoute.DELETE;
+  const prodRoute = await import("@/app/api/products/route");
+  productsGET = prodRoute.GET;
+  productsPOST = prodRoute.POST;
+  const varRoute = await import("@/app/api/products/[id]/variants/route");
+  variantsPOST = varRoute.POST;
+  variantsGET = varRoute.GET;
+  const batchRoute = await import("@/app/api/products/[id]/batches/route");
+  batchesPOST = batchRoute.POST;
+  batchesGET = batchRoute.GET;
+  customersPOST = (await import("@/app/api/customers/route")).POST;
+  salesPOST = (await import("@/app/api/sales/route")).POST;
+  const instRoute = await import("@/app/api/sales/[id]/installments/route");
+  installmentsGET = instRoute.GET;
+  installmentsPATCH = instRoute.PATCH;
+  returnsPOST = (await import("@/app/api/sales/[id]/returns/route")).POST;
+  const trRoute = await import("@/app/api/treasury/route");
+  treasuryGET = trRoute.GET;
+  treasuryPOST = trRoute.POST;
+  const aiRoute = await import("@/app/api/ai/ask/route");
+  aiAskGET = aiRoute.GET;
+  aiAskPOST = aiRoute.POST;
+  billingPOST = (await import("@/app/api/billing/route")).POST;
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verification", () => {
+  let groceryTenantId = "";
+  let groceryOwnerId = "";
+  let apparelTenantId = "";
+  let apparelOwnerId = "";
+  let limitedCashierId = "";
+  let milkProductId = "";
+  let jacketProductId = "";
+  let altJacketProductId = "";
+  let groceryCustomerId = "";
+  let installmentSaleId = "";
+  let groceryPosRegisterId = "";
+  let grocerySafeRegisterId = "";
+
+  it("1. Maps canonical SaaS tiers (FREE/SILVER/GOLD) & resolves vertical default modules cleanly", () => {
+    expect(toInternalPlanCode("FREE")).toBe("STARTER");
+    expect(toInternalPlanCode("SILVER")).toBe("PRO");
+    expect(toInternalPlanCode("GOLD")).toBe("BUSINESS");
+    expect(normalizePlanCode("BUSINESS")).toBe("GOLD");
+
+    const grocery = getBusinessVertical("grocery");
+    expect(grocery.defaultModules).toContain("pos");
+    expect(grocery.defaultModules).toContain("inventory");
+    expect(grocery.defaultModules).not.toContain("repairs");
+
+    // FREE plan strips ai_assistant even if requested via override
+    const freeModules = resolveEffectiveModules("grocery", "STARTER", [
+      { moduleKey: "ai_assistant", enabled: true },
+    ]);
+    expect(freeModules).not.toContain("ai_assistant");
+
+    // 10-role RBAC checks: SALESPERSON cannot view profits; ACCOUNTANT can
+    expect(hasPermission("SALESPERSON", "profits.view")).toBe(false);
+    expect(hasPermission("ACCOUNTANT", "profits.view")).toBe(true);
+    expect(hasPermission("OWNER", "roles.manage")).toBe(true);
+  });
+
+  it("2. Onboards 2 distinct business verticals (Grocery GOLD & Apparel FREE) with isolated modules & custom fields", async () => {
+    // Onboard Grocery Tenant
+    const obA = await onboardingPOST(
+      jsonReq("http://localhost/api/onboarding", "POST", {
+        ownerName: "Karim Grocery",
+        email: "karim@freshmart.dz",
+        password: "Password123",
+        shopName: "FreshMart Supermarket",
+        businessTypeCode: "grocery",
+        currency: "DZD",
+      }),
+    );
+    expect(obA.status).toBe(201);
+    const dataA = await obA.json();
+    groceryTenantId = dataA.tenant.id;
+    groceryOwnerId = dataA.user.id;
+    expect(dataA.tenant.businessTypeCode).toBe("grocery");
+
+    // Upgrade Grocery tenant to BUSINESS (GOLD) so AI & unlimited custom roles are active
+    await prisma.tenant.update({
+      where: { id: groceryTenantId },
+      data: { planCode: "BUSINESS", subscriptionStatus: "ACTIVE" },
+    });
+
+    // Onboard Apparel Tenant (stays on STARTER/FREE plan)
+    const obB = await onboardingPOST(
+      jsonReq("http://localhost/api/onboarding", "POST", {
+        ownerName: "Lina Fashion",
+        email: "lina@modestyle.dz",
+        password: "Password123",
+        shopName: "ModeStyle Apparel",
+        businessTypeCode: "apparel",
+        currency: "DZD",
+      }),
+    );
+    expect(obB.status).toBe(201);
+    const dataB = await obB.json();
+    apparelTenantId = dataB.tenant.id;
+    apparelOwnerId = dataB.user.id;
+    await prisma.tenant.update({
+      where: { id: apparelTenantId },
+      data: { planCode: "STARTER", subscriptionStatus: "ACTIVE" },
+    });
+
+    // Verify Grocery default modules hide repairs & allow enabling ai_assistant on GOLD
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+    const modResA = await modulesGET();
+    const modJsonA = await modResA.json();
+    expect(modJsonA.effectiveModules).not.toContain("repairs");
+    expect(modJsonA.effectiveModules).toContain("pos");
+    expect(modJsonA.effectiveModules).toContain("ai_assistant");
+
+    // Create a custom field on Grocery tenant
+    const cfRes = await customFieldsPOST(
+      jsonReq("http://localhost/api/tenant/custom-fields", "POST", {
+        entityType: "product",
+        fieldKey: "aisle_no",
+        label: "رقم الممر",
+        fieldType: "text",
+      }),
+    );
+    expect(cfRes.status).toBe(201);
+
+    // Switch to Apparel (FREE) tenant: enabling ai_assistant MUST fail with 403, and calling /api/ai/ask MUST fail with 403!
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const enableAiFail = await modulesPATCH(
+      jsonReq("http://localhost/api/tenant/modules", "PATCH", { moduleKey: "ai_assistant", enabled: true }),
+    );
+    expect(enableAiFail.status).toBe(403);
+
+    const directAiFail = await aiAskPOST(jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "financial summary" }));
+    expect(directAiFail.status).toBe(403);
+
+    // Apparel tenant must NOT see Grocery's custom fields
+    const cfB = await customFieldsGET(new NextRequest("http://localhost/api/tenant/custom-fields"));
+    const cfBJson = await cfB.json();
+    expect(cfBJson.data.length).toBe(0);
+  });
+
+  it("3. Enforces Custom Roles & server-side permission boundaries (hides profits & debts from unauthorized user)", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // Create a custom role that can view treasury & ask AI, but CANNOT view profits or debts
+    const roleRes = await rolesPOST(
+      jsonReq("http://localhost/api/roles", "POST", {
+        name: "Front-Desk Assistant",
+        description: "POS & treasury view only, no profit or debt visibility",
+        permissions: ["dashboard.view", "sales.view", "sales.create", "treasury.view", "ai.use", "inventory.view"],
+      }),
+    );
+    expect(roleRes.status).toBe(201);
+    const customRoleId = (await roleRes.json()).role.id;
+
+    // Create a user with OWNER base role OVERRIDDEN by this restrictive customRoleId
+    const userRes = await usersPOST(
+      jsonReq("http://localhost/api/users", "POST", {
+        name: "Sami FrontDesk",
+        email: "sami@freshmart.dz",
+        password: "Password123",
+        role: "CASHIER",
+        customRoleId,
+      }),
+    );
+    expect(userRes.status).toBe(201);
+    limitedCashierId = (await userRes.json()).user.id;
+
+    // Switch session to Sami (limited custom role)
+    mockSession.current = {
+      user: { id: limitedCashierId, email: "sami@freshmart.dz", role: "CASHIER", name: "Sami", tenantId: groceryTenantId },
+    };
+
+    // Treasury must hide accountingNetProfit & totalCogs
+    const trRes = await treasuryGET();
+    expect(trRes.status).toBe(200);
+    const trJson = await trRes.json();
+    expect(trJson.summary.canViewProfits).toBe(false);
+    expect(trJson.summary.accountingNetProfit).toBeNull();
+    expect(trJson.summary.totalCogs).toBeNull();
+
+    // AI Assistant MUST deny profit & debt queries for Sami!
+    const aiProfitDeny = await aiAskPOST(
+      jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "ما هي أكثر المنتجات ربحاً هذا الشهر؟" }),
+    );
+    expect(aiProfitDeny.status).toBe(200);
+    const aiProfitJson = await aiProfitDeny.json();
+    expect(aiProfitJson.result.denied).toBe(true);
+    expect(aiProfitJson.result.requiredPermission).toBe("profits.view");
+
+    const aiDebtDeny = await aiAskPOST(
+      jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "كم تبلغ الديون المستحقة عند العملاء؟" }),
+    );
+    expect(aiDebtDeny.status).toBe(200);
+    const aiDebtJson = await aiDebtDeny.json();
+    expect(aiDebtJson.result.denied).toBe(true);
+    expect(aiDebtJson.result.requiredPermission).toBe("debts.view");
+  });
+
+  it("4. Phase 2: Warehouses, Apparel Variants, Grocery Batches/Expiry, Negative-Stock Policy, Installments & Returns/Exchanges", async () => {
+    // --- Grocery tenant: Warehouses & Batches ---
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+    const whListRes = await warehousesGET();
+    const whList = (await whListRes.json()).data;
+    expect(whList.length).toBeGreaterThanOrEqual(1);
+    const defaultWh = whList.find((w: { isDefault: boolean }) => w.isDefault);
+    expect(defaultWh).toBeTruthy();
+
+    // Cannot delete default warehouse
+    const delDefault = await warehousesDELETE(new NextRequest(`http://localhost/api/warehouses?id=${defaultWh.id}`, { method: "DELETE" }));
+    expect(delDefault.status).toBe(400);
+
+    // Create secondary Cold Storage warehouse
+    const whNewRes = await warehousesPOST(
+      jsonReq("http://localhost/api/warehouses", "POST", { name: "غرفة التبريد", code: "COLD-01", branchName: "Main" }),
+    );
+    expect(whNewRes.status).toBe(201);
+    const coldWhId = (await whNewRes.json()).warehouse.id;
+
+    // Create grocery product (Milk) with qty 0, then add expiring batch
+    const prodA = await productsPOST(
+      jsonReq("http://localhost/api/products", "POST", {
+        name: "حليب طازج 1 لتر",
+        sku: "GRO-MILK-01",
+        category: "dairy",
+        unit: "L",
+        costPrice: 100,
+        sellPrice: 160,
+        wholesalePrice: 135,
+        quantity: 0,
+        minStock: 15,
+      }),
+    );
+    expect(prodA.status).toBe(201);
+    milkProductId = (await prodA.json()).product.id;
+
+    const tenDaysFromNow = new Date(Date.now() + 10 * 86_400_000).toISOString();
+    const batchRes = await batchesPOST(
+      jsonReq(`http://localhost/api/products/${milkProductId}/batches`, "POST", {
+        batchNumber: "LOT-2026-A1",
+        warehouseId: coldWhId,
+        expiryDate: tenDaysFromNow,
+        quantity: 10,
+        unitCost: 110,
+      }),
+      { params: Promise.resolve({ id: milkProductId }) },
+    );
+    expect(batchRes.status).toBe(201);
+
+    const batchesList = await (
+      await batchesGET(new NextRequest(`http://localhost/api/products/${milkProductId}/batches`), {
+        params: Promise.resolve({ id: milkProductId }),
+      })
+    ).json();
+    expect(batchesList.data[0].isExpiringSoon).toBe(true);
+
+    const prodsList = await (await productsGET(new NextRequest("http://localhost/api/products"))).json();
+    expect(prodsList.expiringBatchesCount).toBeGreaterThanOrEqual(1);
+
+    // Create a dead-stock item (old updatedAt / zero sales) so AI can detect it later
+    await productsPOST(
+      jsonReq("http://localhost/api/products", "POST", {
+        name: "عسل جبلي نادر",
+        sku: "GRO-HONEY-99",
+        category: "pantry",
+        costPrice: 2000,
+        sellPrice: 3200,
+        quantity: 8,
+        minStock: 2,
+      }),
+    );
+
+    // Negative stock blocked by default (milk has qty 10, trying to sell 15)
+    const custRes = await customersPOST(
+      jsonReq("http://localhost/api/customers", "POST", { name: "أمين الزبون", phone: "0550112233" }),
+    );
+    expect(custRes.status).toBe(201);
+    groceryCustomerId = (await custRes.json()).customer.id;
+
+    const negBlocked = await salesPOST(
+      jsonReq("http://localhost/api/sales", "POST", {
+        customerId: groceryCustomerId,
+        items: [{ productId: milkProductId, name: "حليب طازج 1 لتر", quantity: 15, unitPrice: 160 }],
+        paymentMethod: "cash",
+        amountPaid: 2400,
+      }),
+    );
+    expect(negBlocked.status).toBe(422);
+
+    // Create an Installment Sale (5 units * 160 = 800 DZD, paid 200 upfront, 3 installments -> remaining 600)
+    const instSaleRes = await salesPOST(
+      jsonReq("http://localhost/api/sales", "POST", {
+        customerId: groceryCustomerId,
+        saleType: "WHOLESALE",
+        items: [{ productId: milkProductId, name: "حليب طازج 1 لتر", quantity: 5, unitPrice: 160 }],
+        paymentMethod: "cash",
+        amountPaid: 200,
+        installmentsCount: 3,
+      }),
+    );
+    expect(instSaleRes.status).toBe(201);
+    const instSaleData = await instSaleRes.json();
+    installmentSaleId = instSaleData.sale.id;
+    expect(instSaleData.sale.status).toBe("PENDING");
+    expect(instSaleData.sale.invoiceNumber.startsWith("INV-")).toBe(true);
+
+    // Verify 3 installment rows created & pay installment #1
+    const instList = (
+      await (
+        await installmentsGET(new NextRequest(`http://localhost/api/sales/${installmentSaleId}/installments`), {
+          params: Promise.resolve({ id: installmentSaleId }),
+        })
+      ).json()
+    ).data;
+    expect(instList.length).toBe(3);
+
+    const payInst1 = await installmentsPATCH(
+      jsonReq(`http://localhost/api/sales/${installmentSaleId}/installments`, "PATCH", {
+        installmentId: instList[0].id,
+        amount: instList[0].amount,
+      }),
+      { params: Promise.resolve({ id: installmentSaleId }) },
+    );
+    expect(payInst1.status).toBe(200);
+    const payInst1Json = await payInst1.json();
+    expect(payInst1Json.installment.status).toBe("PAID");
+    expect(payInst1Json.sale.amountPaid).toBe(200 + instList[0].amount);
+
+    // Enable negative stock policy on tenant & verify selling more than stock now succeeds
+    await tenantPATCH(jsonReq("http://localhost/api/tenant", "PATCH", { allowNegativeStock: true }));
+    const negAllowed = await salesPOST(
+      jsonReq("http://localhost/api/sales", "POST", {
+        customerId: groceryCustomerId,
+        items: [{ productId: milkProductId, name: "حليب طازج 1 لتر", quantity: 8, unitPrice: 160 }],
+        paymentMethod: "cash",
+        amountPaid: 1280,
+      }),
+    );
+    expect(negAllowed.status).toBe(201);
+    const milkAfterNeg = await prisma.product.findUnique({ where: { id: milkProductId } });
+    expect(milkAfterNeg?.quantity).toBe(-3); // 10 - 5 - 8 = -3
+
+    // --- Apparel tenant: Variants + Partial Return & Exchange ---
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const pApp1 = await productsPOST(
+      jsonReq("http://localhost/api/products", "POST", {
+        name: "سترة شتوية كلاسيك",
+        sku: "APP-JKT-01",
+        category: "outerwear",
+        costPrice: 3500,
+        sellPrice: 6500,
+        quantity: 0,
+      }),
+    );
+    jacketProductId = (await pApp1.json()).product.id;
+
+    const pApp2 = await productsPOST(
+      jsonReq("http://localhost/api/products", "POST", {
+        name: "معطف صوفي فاخر",
+        sku: "APP-COAT-02",
+        category: "outerwear",
+        costPrice: 4000,
+        sellPrice: 6500,
+        quantity: 4,
+      }),
+    );
+    altJacketProductId = (await pApp2.json()).product.id;
+
+    // Add 2 variants -> parent Product.quantity automatically syncs to 15
+    await variantsPOST(
+      jsonReq(`http://localhost/api/products/${jacketProductId}/variants`, "POST", {
+        sku: "APP-JKT-01-BLK-M",
+        color: "Black",
+        size: "M",
+        quantity: 10,
+      }),
+      { params: Promise.resolve({ id: jacketProductId }) },
+    );
+    await variantsPOST(
+      jsonReq(`http://localhost/api/products/${jacketProductId}/variants`, "POST", {
+        sku: "APP-JKT-01-BLU-L",
+        color: "Blue",
+        size: "L",
+        quantity: 5,
+      }),
+      { params: Promise.resolve({ id: jacketProductId }) },
+    );
+    const varList = (
+      await (
+        await variantsGET(new NextRequest(`http://localhost/api/products/${jacketProductId}/variants`), {
+          params: Promise.resolve({ id: jacketProductId }),
+        })
+      ).json()
+    ).data;
+    expect(varList.length).toBe(2);
+    const parentJacket = await prisma.product.findUnique({ where: { id: jacketProductId } });
+    expect(parentJacket?.quantity).toBe(15);
+
+    // Sell 2 jackets -> stock becomes 13, then EXCHANGE 1 jacket for 1 wool coat -> jacket becomes 14, coat becomes 3!
+    const apparelSale = await (
+      await salesPOST(
+        jsonReq("http://localhost/api/sales", "POST", {
+          items: [{ productId: jacketProductId, name: "سترة شتوية كلاسيك", quantity: 2, unitPrice: 6500 }],
+          paymentMethod: "cash",
+          amountPaid: 13000,
+        }),
+      )
+    ).json();
+    expect((await prisma.product.findUnique({ where: { id: jacketProductId } }))?.quantity).toBe(13);
+
+    const exchRes = await returnsPOST(
+      jsonReq(`http://localhost/api/sales/${apparelSale.sale.id}/returns`, "POST", {
+        type: "EXCHANGE",
+        reason: "الزبون طلب مقاسًا وموديلًا مختلفًا",
+        items: [{ productId: jacketProductId, name: "سترة شتوية كلاسيك", quantity: 1, unitPrice: 6500 }],
+        exchangeItem: { productId: altJacketProductId, quantity: 1 },
+      }),
+      { params: Promise.resolve({ id: apparelSale.sale.id }) },
+    );
+    expect(exchRes.status).toBe(201);
+    expect((await prisma.product.findUnique({ where: { id: jacketProductId } }))?.quantity).toBe(14);
+    expect((await prisma.product.findUnique({ where: { id: altJacketProductId } }))?.quantity).toBe(3);
+
+    // Cross-tenant security check: Apparel owner CANNOT access Grocery warehouse or installment sale
+    const crossWhDel = await warehousesDELETE(new NextRequest(`http://localhost/api/warehouses?id=${coldWhId}`, { method: "DELETE" }));
+    expect(crossWhDel.status).toBe(404);
+    const crossInst = await installmentsGET(new NextRequest(`http://localhost/api/sales/${installmentSaleId}/installments`), {
+      params: Promise.resolve({ id: installmentSaleId }),
+    });
+    expect(crossInst.status).toBe(404);
+  });
+
+  it("5. Phase 3: Multi-Register Treasury transfers, overdraft guard & 3-way Financial Separation", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    const initialTr = await (await treasuryGET()).json();
+    expect(initialTr.registers.length).toBeGreaterThanOrEqual(1);
+    groceryPosRegisterId = initialTr.registers[0].id;
+
+    // Create Main Safe with 50,000 DZD opening balance
+    const safeRes = await treasuryPOST(
+      jsonReq("http://localhost/api/treasury", "POST", {
+        action: "create_register",
+        name: "الخزينة الرئيسية",
+        type: "SAFE",
+        branchName: "Main",
+        openingBalance: 50000,
+      }),
+    );
+    expect(safeRes.status).toBe(201);
+    grocerySafeRegisterId = (await safeRes.json()).register.id;
+
+    // Deposit 10,000 into Safe -> 60,000
+    const depRes = await treasuryPOST(
+      jsonReq("http://localhost/api/treasury", "POST", {
+        action: "transaction",
+        registerId: grocerySafeRegisterId,
+        type: "DEPOSIT",
+        amount: 10000,
+        notes: "تمويل إضافي",
+      }),
+    );
+    expect(depRes.status).toBe(201);
+    expect((await depRes.json()).transaction.balanceAfter).toBe(60000);
+
+    // Transfer 25,000 from Safe to POS -> Safe = 35,000, POS = 25,000
+    const trfRes = await treasuryPOST(
+      jsonReq("http://localhost/api/treasury", "POST", {
+        action: "transaction",
+        registerId: grocerySafeRegisterId,
+        toRegisterId: groceryPosRegisterId,
+        type: "TRANSFER",
+        amount: 25000,
+        notes: "تزويد صندوق الكاشير",
+      }),
+    );
+    expect(trfRes.status).toBe(201);
+
+    // Overdraft must be rejected (422)
+    const overdraft = await treasuryPOST(
+      jsonReq("http://localhost/api/treasury", "POST", {
+        action: "transaction",
+        registerId: grocerySafeRegisterId,
+        type: "WITHDRAWAL",
+        amount: 999999,
+      }),
+    );
+    expect(overdraft.status).toBe(422);
+
+    // Verify Owner sees strict 3-way separation: Billed Sales vs Cashflow vs Accounting Net Profit
+    const afterTr = await (await treasuryGET()).json();
+    expect(afterTr.summary.canViewProfits).toBe(true);
+    expect(afterTr.summary.totalLiquidity).toBe(60000);
+    expect(afterTr.summary.totalBilledRevenue).toBeGreaterThan(0);
+    expect(typeof afterTr.summary.accountingNetProfit).toBe("number");
+    // Billed revenue (800 + 1280 = 2080) must differ from cashflow & net accounting profit
+    expect(afterTr.summary.accountingNetProfit).not.toBe(afterTr.summary.totalBilledRevenue);
+  });
+
+  it("6. Phase 4 & 5: AI Business Assistant (AR/FR/EN intents, Zero Cross-Tenant Leak) & FREE/SILVER/GOLD Billing", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // Proactive AI insights endpoint
+    const insightsRes = await aiAskGET();
+    expect(insightsRes.status).toBe(200);
+    const insightsJson = await insightsRes.json();
+    expect(insightsJson.insights.reorder.intent).toBe("reorder_suggestions");
+    expect(insightsJson.insights.deadStock.intent).toBe("dead_stock");
+
+    // Natural language Arabic query: Top profitable products (must include Milk, NEVER Apparel's Jacket!)
+    const profitQ = await (
+      await aiAskPOST(
+        jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "ما هي أكثر المنتجات ربحاً هذا الشهر؟" }),
+      )
+    ).json();
+    expect(profitQ.result.intent).toBe("top_profitable_products");
+    expect(profitQ.result.denied).toBeFalsy();
+    const allProfitText = JSON.stringify(profitQ.result);
+    expect(allProfitText).toContain("حليب طازج");
+    expect(allProfitText).not.toContain("سترة شتوية"); // Zero cross-tenant leak!
+
+    // Natural language query: Customer debts (must report remaining balance on installmentSale)
+    const debtQ = await (
+      await aiAskPOST(
+        jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "كم تبلغ الديون المستحقة عند العملاء؟" }),
+      )
+    ).json();
+    expect(debtQ.result.intent).toBe("customer_debts");
+    expect(JSON.stringify(debtQ.result)).toContain("أمين الزبون");
+
+    // Verify AI Query Log recorded prompts
+    const logs = await prisma.aiQueryLog.findMany({ where: { tenantId: groceryTenantId } });
+    expect(logs.length).toBeGreaterThanOrEqual(2);
+
+    // Phase 5: Billing accepts canonical "SILVER" tier alias & maps cleanly to PRO (3500 DZD)
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const subRes = await billingPOST(
+      jsonReq("http://localhost/api/billing", "POST", {
+        planCode: "SILVER",
+        billingCycle: "MONTHLY",
+        paymentMethod: "baridimob",
+        proofReference: "BM-SILVER-998877",
+      }),
+    );
+    expect(subRes.status).toBe(201);
+    const subJson = await subRes.json();
+    expect(subJson.invoice.planCode).toBe("PRO");
+    expect(subJson.invoice.amount).toBe(3500);
+  });
+});

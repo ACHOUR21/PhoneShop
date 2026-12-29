@@ -2,7 +2,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requireAuth, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
-import { getPlanPrice, SAAS_PLAN_LIST, type BillingCycle, type PlanCode } from "@/lib/saas-plans";
+import { getPlanPrice, SAAS_PLAN_LIST, toInternalPlanCode, type BillingCycle, type PlanCode } from "@/lib/saas-plans";
 import { getTenantOverview } from "@/lib/tenant";
 import { generateTicketNumber } from "@/lib/utils";
 
@@ -45,10 +45,11 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const planCode = String(body?.planCode ?? "").toUpperCase() as PlanCode;
-    if (!["STARTER", "PRO", "BUSINESS"].includes(planCode)) {
+    const rawPlan = String(body?.planCode ?? "").toUpperCase();
+    if (!["STARTER", "PRO", "BUSINESS", "FREE", "SILVER", "GOLD"].includes(rawPlan)) {
       return fail("خطة الاشتراك غير صالحة", 422);
     }
+    const planCode: PlanCode = toInternalPlanCode(rawPlan);
 
     const billingCycle: BillingCycle = String(body?.billingCycle ?? "MONTHLY").toUpperCase() === "YEARLY" ? "YEARLY" : "MONTHLY";
     const paymentMethod = ["chargily", "baridimob", "ccp", "stripe", "manual"].includes(String(body?.paymentMethod))

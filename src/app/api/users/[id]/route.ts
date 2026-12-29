@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { ALL_VALID_ROLES } from "@/lib/rbac";
 import { assertTenantOwnership } from "@/lib/tenant";
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
@@ -17,7 +18,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     const body = await req.json();
 
-    if (id === auth.userId && body.role && body.role !== "ADMIN") {
+    if (id === auth.userId && body.role && body.role !== "ADMIN" && body.role !== "OWNER") {
       return fail("You cannot demote your own account", 403);
     }
 
@@ -31,9 +32,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       data.active = body.active;
       auditActions.push(body.active ? "activated" : "deactivated");
     }
-    if (body.role && ["ADMIN", "MANAGER", "TECHNICIAN", "CASHIER", "VIEWER"].includes(body.role)) {
+    const validRoles = (ALL_VALID_ROLES as readonly string[]).filter((r) => r !== "SUPER_ADMIN");
+    if (body.role && validRoles.includes(body.role)) {
       data.role = body.role;
       auditActions.push(`role:${body.role}`);
+    }
+    if (body.customRoleId !== undefined) {
+      if (body.customRoleId === null || body.customRoleId === "") {
+        data.customRoleId = null;
+        auditActions.push("customRole:NONE");
+      } else {
+        const cr = await prisma.customRole.findUnique({ where: { id: String(body.customRoleId) } });
+        if (!cr || !assertTenantOwnership(cr.tenantId, auth.tenantId)) {
+          return fail("الدور المخصص غير موجود", 404);
+        }
+        data.customRoleId = cr.id;
+        auditActions.push(`customRole:${cr.name}`);
+      }
     }
     if (body.name) data.name = String(body.name);
     if (body.branch !== undefined) {
@@ -60,7 +75,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const user = await prisma.user.update({
       where: { id },
       data,
-      select: { id: true, name: true, email: true, role: true, branch: true, active: true, twoFactorEnabled: true, commissionRate: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        customRoleId: true,
+        branch: true,
+        active: true,
+        twoFactorEnabled: true,
+        commissionRate: true,
+      },
     });
 
     if (body.revokeSessions === true || data.active === false || data.password) {
@@ -70,6 +95,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     await logAudit({
       userId: auth.userId,
+      tenantId: auth.tenantId,
       action: "user.updated",
       entity: "user",
       entityId: id,

@@ -218,7 +218,7 @@ export default function BillingPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <Crown className="size-5 text-primary" />
                 <h2 className="text-lg font-bold">{tenant.name}</h2>
-                <Badge variant="default">{plan.code}</Badge>
+                <Badge variant="default">{plan.tier} · {plan.code}</Badge>
                 <Badge variant={tenant.subscriptionStatus === "ACTIVE" ? "success" : tenant.subscriptionStatus === "TRIAL" ? "warning" : "destructive"}>
                   {tenant.subscriptionStatus}
                 </Badge>
@@ -357,7 +357,7 @@ export default function BillingPage() {
               <Card key={p.code} className={isCurrent ? "border-primary ring-1 ring-primary/30" : ""}>
                 <CardHeader>
                   <div className="flex items-center justify-between">
-                    <CardTitle>{p.code}</CardTitle>
+                    <CardTitle>{p.tier} <span className="text-xs font-normal text-muted-foreground">({p.code})</span></CardTitle>
                     {isCurrent && <Badge variant="success">{t("saas.currentPlan")}</Badge>}
                   </div>
                   <p className="text-2xl font-extrabold text-primary">
@@ -391,6 +391,14 @@ export default function BillingPage() {
                     <li className="flex items-center gap-2">
                       <CheckCircle2 className={`size-4 ${p.advancedAnalytics ? "text-emerald-600" : "text-muted-foreground/40"}`} />
                       {t("reports.repairLifecycleTitle")}
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <CheckCircle2 className={`size-4 ${p.customRoles ? "text-emerald-600" : "text-muted-foreground/40"}`} />
+                      {t("erp.rolesTab")} &amp; {t("erp.customFields")}
+                    </li>
+                    <li className="flex items-center gap-2">
+                      <CheckCircle2 className={`size-4 ${p.aiAssistant ? "text-emerald-600" : "text-muted-foreground/40"}`} />
+                      {t("nav.aiAssistant")}
                     </li>
                   </ul>
                   {canManage && (

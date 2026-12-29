@@ -334,11 +334,96 @@ function migrate(db: DatabaseSync) {
       notes TEXT, createdById TEXT, receivedById TEXT, receivedAt TEXT,
       createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS TenantModule (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL REFERENCES Tenant(id) ON DELETE CASCADE,
+      moduleKey TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+      configJson TEXT, updatedAt TEXT NOT NULL,
+      UNIQUE(tenantId, moduleKey)
+    );
+    CREATE TABLE IF NOT EXISTS CustomFieldDefinition (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL REFERENCES Tenant(id) ON DELETE CASCADE,
+      entityType TEXT NOT NULL, fieldKey TEXT NOT NULL, label TEXT NOT NULL,
+      fieldType TEXT NOT NULL DEFAULT 'text', optionsJson TEXT,
+      required INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+      createdAt TEXT NOT NULL,
+      UNIQUE(tenantId, entityType, fieldKey)
+    );
+    CREATE TABLE IF NOT EXISTS CustomRole (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL REFERENCES Tenant(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, description TEXT, permissionsJson TEXT NOT NULL DEFAULT '[]',
+      isSystem INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS Warehouse (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL REFERENCES Tenant(id) ON DELETE CASCADE,
+      branchName TEXT NOT NULL DEFAULT 'Main', name TEXT NOT NULL, code TEXT NOT NULL,
+      isDefault INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1,
+      createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ProductVariant (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      productId TEXT NOT NULL REFERENCES Product(id) ON DELETE CASCADE,
+      sku TEXT NOT NULL, color TEXT, size TEXT, priceDelta REAL NOT NULL DEFAULT 0,
+      quantity INTEGER NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS ProductBatch (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      productId TEXT NOT NULL REFERENCES Product(id) ON DELETE CASCADE,
+      warehouseId TEXT REFERENCES Warehouse(id),
+      batchNumber TEXT NOT NULL, expiryDate TEXT, quantity INTEGER NOT NULL DEFAULT 0,
+      unitCost REAL NOT NULL DEFAULT 0, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS SaleInstallment (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      saleId TEXT NOT NULL REFERENCES Sale(id) ON DELETE CASCADE,
+      installmentNo INTEGER NOT NULL DEFAULT 1, dueDate TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0, paidAmount REAL NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING', paidAt TEXT, notes TEXT,
+      createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS SaleReturn (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      saleId TEXT NOT NULL REFERENCES Sale(id) ON DELETE CASCADE,
+      returnNumber TEXT UNIQUE NOT NULL, type TEXT NOT NULL DEFAULT 'RETURN',
+      itemsJson TEXT NOT NULL DEFAULT '[]', refundAmount REAL NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL, createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS CashRegister (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL REFERENCES Tenant(id) ON DELETE CASCADE,
+      branchName TEXT NOT NULL DEFAULT 'Main', name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'POS', currentBalance REAL NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS CashTransaction (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      registerId TEXT NOT NULL REFERENCES CashRegister(id) ON DELETE CASCADE,
+      shiftId TEXT REFERENCES CashShift(id),
+      type TEXT NOT NULL, direction TEXT NOT NULL DEFAULT 'IN',
+      amount REAL NOT NULL DEFAULT 0, balanceBefore REAL NOT NULL DEFAULT 0,
+      balanceAfter REAL NOT NULL DEFAULT 0, reference TEXT, notes TEXT,
+      userId TEXT REFERENCES User(id), createdAt TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS AiQueryLog (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      userId TEXT REFERENCES User(id), prompt TEXT NOT NULL,
+      intent TEXT NOT NULL DEFAULT 'general', responseSummary TEXT,
+      createdAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_branch_tenant ON Branch(tenantId);
     CREATE INDEX IF NOT EXISTS idx_sub_inv_tenant ON SubscriptionInvoice(tenantId);
     CREATE INDEX IF NOT EXISTS idx_transfer_tenant ON StockTransfer(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_tenant_mod_tenant ON TenantModule(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_custom_field_tenant ON CustomFieldDefinition(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_custom_role_tenant ON CustomRole(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_warehouse_tenant ON Warehouse(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_variant_prod ON ProductVariant(productId);
+    CREATE INDEX IF NOT EXISTS idx_batch_prod ON ProductBatch(productId);
+    CREATE INDEX IF NOT EXISTS idx_installment_sale ON SaleInstallment(saleId);
+    CREATE INDEX IF NOT EXISTS idx_sale_return_sale ON SaleReturn(saleId);
+    CREATE INDEX IF NOT EXISTS idx_cash_reg_tenant ON CashRegister(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_cash_tx_reg ON CashTransaction(registerId);
+    CREATE INDEX IF NOT EXISTS idx_ai_log_tenant ON AiQueryLog(tenantId);
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
     CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
@@ -359,8 +444,15 @@ function migrate(db: DatabaseSync) {
   `);
 
   // Idempotent upgrades for existing SQLite databases created with older versions
+  ensureColumn(db, "Tenant", "businessTypeCode", "TEXT NOT NULL DEFAULT 'phone_repair'");
+  ensureColumn(db, "Tenant", "primaryColor", "TEXT NOT NULL DEFAULT '#2563eb'");
+  ensureColumn(db, "Tenant", "accentColor", "TEXT NOT NULL DEFAULT '#10b981'");
+  ensureColumn(db, "Tenant", "invoicePrefix", "TEXT NOT NULL DEFAULT 'INV'");
+  ensureColumn(db, "Tenant", "taxRate", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "Tenant", "allowNegativeStock", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "User", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "User", "isSuperAdmin", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "User", "customRoleId", "TEXT REFERENCES CustomRole(id)");
   ensureColumn(db, "User", "twoFactorRecoveryCodes", "TEXT");
   ensureColumn(db, "User", "commissionRate", "REAL NOT NULL DEFAULT 0");
   ensureColumn(db, "User", "branch", "TEXT");
@@ -405,7 +497,17 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "RepairPart", "issuedById", "TEXT");
   ensureColumn(db, "RepairPart", "returnedAt", "TEXT");
   ensureColumn(db, "Product", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "Product", "unit", "TEXT NOT NULL DEFAULT 'piece'");
+  ensureColumn(db, "Product", "wholesalePrice", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "Product", "trackBatches", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "Product", "trackVariants", "INTEGER NOT NULL DEFAULT 0");
+  ensureColumn(db, "Product", "customValuesJson", "TEXT");
   ensureColumn(db, "Sale", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "Sale", "branch", "TEXT NOT NULL DEFAULT 'Main'");
+  ensureColumn(db, "Sale", "saleType", "TEXT NOT NULL DEFAULT 'RETAIL'");
+  ensureColumn(db, "Sale", "orderMode", "TEXT NOT NULL DEFAULT 'COUNTER'");
+  ensureColumn(db, "Sale", "tableNumber", "TEXT");
+  ensureColumn(db, "Sale", "installmentPlan", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "Sale", "refundReason", "TEXT");
   ensureColumn(db, "Sale", "refundedAt", "TEXT");
   ensureColumn(db, "Sale", "shiftId", "TEXT REFERENCES CashShift(id)");
@@ -416,16 +518,19 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "CashShift", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "Notification", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "AuditLog", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "AuditLog", "branch", "TEXT");
+  ensureColumn(db, "AuditLog", "beforeValue", "TEXT");
+  ensureColumn(db, "AuditLog", "afterValue", "TEXT");
   ensureColumn(db, "TradeIn", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "RepairService", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
 
-  // Ensure default tenant & default branch exist so legacy single-tenant data remains 100% intact
+  // Ensure default tenant, default branch, default warehouse & default cash register exist
   const nowIso = new Date().toISOString();
   const hasDefaultTenant = db.prepare(`SELECT id FROM "Tenant" WHERE id = 'default-tenant'`).get();
   if (!hasDefaultTenant) {
     db.prepare(
-      `INSERT INTO "Tenant" (id, slug, name, currency, defaultLanguage, planCode, subscriptionStatus, active, createdAt, updatedAt)
-       VALUES ('default-tenant', 'main-shop', 'PhoneShop Pro', 'DZD', 'ar', 'PRO', 'ACTIVE', 1, ?, ?)`
+      `INSERT INTO "Tenant" (id, slug, name, businessTypeCode, currency, defaultLanguage, planCode, subscriptionStatus, active, createdAt, updatedAt)
+       VALUES ('default-tenant', 'main-shop', 'PhoneShop Pro', 'phone_repair', 'DZD', 'ar', 'PRO', 'ACTIVE', 1, ?, ?)`
     ).run(nowIso, nowIso);
   }
   const hasDefaultBranch = db.prepare(`SELECT id FROM "Branch" WHERE tenantId = 'default-tenant' LIMIT 1`).get();
@@ -433,6 +538,20 @@ function migrate(db: DatabaseSync) {
     db.prepare(
       `INSERT INTO "Branch" (id, tenantId, name, code, isDefault, active, createdAt, updatedAt)
        VALUES ('default-branch', 'default-tenant', 'Main', 'MAIN', 1, 1, ?, ?)`
+    ).run(nowIso, nowIso);
+  }
+  const hasDefaultWh = db.prepare(`SELECT id FROM "Warehouse" WHERE tenantId = 'default-tenant' LIMIT 1`).get();
+  if (!hasDefaultWh) {
+    db.prepare(
+      `INSERT INTO "Warehouse" (id, tenantId, branchName, name, code, isDefault, active, createdAt, updatedAt)
+       VALUES ('default-warehouse', 'default-tenant', 'Main', 'المخزن الرئيسي', 'WH-MAIN', 1, 1, ?, ?)`
+    ).run(nowIso, nowIso);
+  }
+  const hasDefaultReg = db.prepare(`SELECT id FROM "CashRegister" WHERE tenantId = 'default-tenant' LIMIT 1`).get();
+  if (!hasDefaultReg) {
+    db.prepare(
+      `INSERT INTO "CashRegister" (id, tenantId, branchName, name, type, currentBalance, active, createdAt, updatedAt)
+       VALUES ('default-register', 'default-tenant', 'Main', 'الصندوق الرئيسي', 'POS', 0, 1, ?, ?)`
     ).run(nowIso, nowIso);
   }
 }
@@ -458,12 +577,112 @@ const MODELS: Record<string, ModelDef> = {
     table: "Tenant",
     pk: "id",
     dates: ["trialEndsAt", "currentPeriodEnd", "createdAt", "updatedAt"],
-    bools: ["active"],
+    bools: ["active", "allowNegativeStock"],
     relations: {
       users: { model: "user", fk: "tenantId", many: true },
       branches: { model: "branch", fk: "tenantId", many: true },
+      warehouses: { model: "warehouse", fk: "tenantId", many: true },
       invoices: { model: "subscriptionInvoice", fk: "tenantId", many: true },
+      modules: { model: "tenantModule", fk: "tenantId", many: true },
+      customFields: { model: "customFieldDefinition", fk: "tenantId", many: true },
+      customRoles: { model: "customRole", fk: "tenantId", many: true },
+      cashRegisters: { model: "cashRegister", fk: "tenantId", many: true },
     },
+  },
+  tenantModule: {
+    table: "TenantModule",
+    pk: "id",
+    dates: ["updatedAt"],
+    bools: ["enabled"],
+    relations: { tenant: { model: "tenant", fk: "tenantId", many: false } },
+  },
+  customFieldDefinition: {
+    table: "CustomFieldDefinition",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: ["required", "active"],
+    relations: { tenant: { model: "tenant", fk: "tenantId", many: false } },
+  },
+  customRole: {
+    table: "CustomRole",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: ["isSystem"],
+    relations: {
+      tenant: { model: "tenant", fk: "tenantId", many: false },
+      users: { model: "user", fk: "customRoleId", many: true },
+    },
+  },
+  warehouse: {
+    table: "Warehouse",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: ["isDefault", "active"],
+    relations: {
+      tenant: { model: "tenant", fk: "tenantId", many: false },
+      batches: { model: "productBatch", fk: "warehouseId", many: true },
+    },
+  },
+  productVariant: {
+    table: "ProductVariant",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: [],
+    relations: { product: { model: "product", fk: "productId", many: false } },
+  },
+  productBatch: {
+    table: "ProductBatch",
+    pk: "id",
+    dates: ["expiryDate", "createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      product: { model: "product", fk: "productId", many: false },
+      warehouse: { model: "warehouse", fk: "warehouseId", many: false },
+    },
+  },
+  saleInstallment: {
+    table: "SaleInstallment",
+    pk: "id",
+    dates: ["dueDate", "paidAt", "createdAt"],
+    bools: [],
+    relations: { sale: { model: "sale", fk: "saleId", many: false } },
+  },
+  saleReturn: {
+    table: "SaleReturn",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      sale: { model: "sale", fk: "saleId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+    },
+  },
+  cashRegister: {
+    table: "CashRegister",
+    pk: "id",
+    dates: ["createdAt", "updatedAt"],
+    bools: ["active"],
+    relations: {
+      tenant: { model: "tenant", fk: "tenantId", many: false },
+      transactions: { model: "cashTransaction", fk: "registerId", many: true },
+    },
+  },
+  cashTransaction: {
+    table: "CashTransaction",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: {
+      register: { model: "cashRegister", fk: "registerId", many: false },
+      user: { model: "user", fk: "userId", many: false },
+    },
+  },
+  aiQueryLog: {
+    table: "AiQueryLog",
+    pk: "id",
+    dates: ["createdAt"],
+    bools: [],
+    relations: { user: { model: "user", fk: "userId", many: false } },
   },
   branch: {
     table: "Branch",
@@ -642,10 +861,12 @@ const MODELS: Record<string, ModelDef> = {
     table: "Product",
     pk: "id",
     dates: ["createdAt", "updatedAt"],
-    bools: [],
+    bools: ["trackBatches", "trackVariants"],
     relations: {
       stockMovements: { model: "stockMovement", fk: "productId", many: true },
       serializedItems: { model: "serializedItem", fk: "productId", many: true },
+      variants: { model: "productVariant", fk: "productId", many: true },
+      batches: { model: "productBatch", fk: "productId", many: true },
     },
   },
   stockMovement: {
@@ -673,13 +894,15 @@ const MODELS: Record<string, ModelDef> = {
     table: "Sale",
     pk: "id",
     dates: ["createdAt", "refundedAt"],
-    bools: [],
+    bools: ["installmentPlan"],
     relations: {
       customer: { model: "customer", fk: "customerId", many: false },
       cashier: { model: "user", fk: "cashierId", many: false },
       shift: { model: "cashShift", fk: "shiftId", many: false },
       items: { model: "saleItem", fk: "saleId", many: true },
       serializedItems: { model: "serializedItem", fk: "saleId", many: true },
+      installments: { model: "saleInstallment", fk: "saleId", many: true },
+      returns: { model: "saleReturn", fk: "saleId", many: true },
     },
   },
   saleItem: {
@@ -933,11 +1156,18 @@ function buildWhere(model: string, where: Where | undefined, params: unknown[], 
   return clauses.join(" AND ");
 }
 
-function buildOrderBy(orderBy: Record<string, string> | undefined): string {
+type OrderBySpec = Record<string, string> | Record<string, string>[];
+
+function buildOrderBy(orderBy: OrderBySpec | undefined): string {
   if (!orderBy) return "";
-  const parts = Object.entries(orderBy).map(
-    ([k, v]) => `"${k}" ${String(v).toUpperCase() === "DESC" ? "DESC" : "ASC"}`
-  );
+  const items = Array.isArray(orderBy) ? orderBy : [orderBy];
+  const parts: string[] = [];
+  for (const obj of items) {
+    if (!obj || typeof obj !== "object") continue;
+    for (const [k, v] of Object.entries(obj)) {
+      parts.push(`"${k}" ${String(v).toUpperCase() === "DESC" ? "DESC" : "ASC"}`);
+    }
+  }
   return parts.length > 0 ? `ORDER BY ${parts.join(", ")}` : "";
 }
 
@@ -945,7 +1175,7 @@ function buildOrderBy(orderBy: Record<string, string> | undefined): string {
 
 interface QueryArgs {
   where?: Where;
-  orderBy?: Record<string, string>;
+  orderBy?: OrderBySpec;
   skip?: number;
   take?: number;
   select?: Record<string, unknown>;
@@ -1292,6 +1522,17 @@ export const prisma = {
   repairService: delegate("repairService"),
   supplierPayment: delegate("supplierPayment"),
   setting: delegate("setting"),
+  tenantModule: delegate("tenantModule"),
+  customFieldDefinition: delegate("customFieldDefinition"),
+  customRole: delegate("customRole"),
+  warehouse: delegate("warehouse"),
+  productVariant: delegate("productVariant"),
+  productBatch: delegate("productBatch"),
+  saleInstallment: delegate("saleInstallment"),
+  saleReturn: delegate("saleReturn"),
+  cashRegister: delegate("cashRegister"),
+  cashTransaction: delegate("cashTransaction"),
+  aiQueryLog: delegate("aiQueryLog"),
 
   async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
     const db = getDb();

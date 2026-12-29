@@ -8,36 +8,44 @@ import { prisma } from "./prisma";
 export interface AuditEntry {
   userId?: string | null;
   tenantId?: string | null;
+  branch?: string | null;
   action: string;
   entity: string;
   entityId?: string | null;
+  beforeValue?: unknown;
+  afterValue?: unknown;
   details?: Record<string, unknown> | string | null;
   ip?: string | null;
+}
+
+function serializeAuditVal(val: unknown): string | null {
+  if (val == null) return null;
+  return typeof val === "string" ? val : JSON.stringify(val);
 }
 
 export async function logAudit(entry: AuditEntry): Promise<void> {
   try {
     let tenantId = entry.tenantId ?? null;
-    if (!tenantId && entry.userId) {
+    let branch = entry.branch ?? null;
+    if ((!tenantId || !branch) && entry.userId) {
       const user = await prisma.user.findUnique({
         where: { id: entry.userId },
-        select: { tenantId: true },
+        select: { tenantId: true, branch: true },
       });
-      tenantId = (user?.tenantId as string | undefined) ?? "default-tenant";
+      if (!tenantId) tenantId = (user?.tenantId as string | undefined) ?? "default-tenant";
+      if (!branch && user?.branch) branch = String(user.branch);
     }
     await prisma.auditLog.create({
       data: {
         tenantId: tenantId || "default-tenant",
+        branch,
         userId: entry.userId ?? null,
         action: entry.action,
         entity: entry.entity,
         entityId: entry.entityId ?? null,
-        details:
-          entry.details == null
-            ? null
-            : typeof entry.details === "string"
-              ? entry.details
-              : JSON.stringify(entry.details),
+        beforeValue: serializeAuditVal(entry.beforeValue),
+        afterValue: serializeAuditVal(entry.afterValue),
+        details: serializeAuditVal(entry.details),
         ip: entry.ip ?? null,
       },
     });

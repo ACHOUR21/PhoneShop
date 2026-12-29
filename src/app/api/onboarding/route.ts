@@ -2,18 +2,19 @@ import bcrypt from "bcryptjs";
 import { NextRequest } from "next/server";
 import { fail, ok } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
+import { BUSINESS_TYPE_CODES, getBusinessVertical, type BusinessTypeCode } from "@/lib/business-verticals";
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
-import { slugifyTenantName, type PlanCode } from "@/lib/saas-plans";
+import { slugifyTenantName, toInternalPlanCode } from "@/lib/saas-plans";
 
 const TRIAL_DAYS = 14;
 
-// Public self-serve SaaS shop onboarding: creates isolated Tenant + default Branch + ADMIN owner atomically
+// Public self-serve SaaS onboarding: creates isolated Tenant + Branch + Warehouse + CashRegister + Owner atomically
 export async function POST(req: NextRequest) {
   const ip = clientIpFromHeaders(req.headers);
   const rl = checkRateLimit(`onboarding:${ip}`, 5, 15 * 60 * 1000);
   if (!rl.allowed) {
-    return fail("تم تجاوز عدد محاولات إنشاء المتجر. حاول مرة أخرى لاحقًا.", 429);
+    return fail("تم تجاوز عدد محاولات إنشاء المؤسسة. حاول مرة أخرى لاحقًا.", 429);
   }
 
   try {
@@ -26,13 +27,18 @@ export async function POST(req: NextRequest) {
     const city = String(body?.city ?? "").trim();
     const address = String(body?.address ?? "").trim();
     const taxId = String(body?.taxId ?? "").trim();
-    const requestedPlan = String(body?.planCode ?? "PRO").toUpperCase();
-    const planCode: PlanCode = ["STARTER", "PRO", "BUSINESS"].includes(requestedPlan)
-      ? (requestedPlan as PlanCode)
-      : "PRO";
+    const rawBusinessType = String(body?.businessTypeCode ?? "phone_repair").trim();
+    const businessTypeCode: BusinessTypeCode = (BUSINESS_TYPE_CODES as readonly string[]).includes(rawBusinessType)
+      ? (rawBusinessType as BusinessTypeCode)
+      : "phone_repair";
+    const vertical = getBusinessVertical(businessTypeCode);
+    const primaryColor = typeof body?.primaryColor === "string" && /^#[0-9a-fA-F]{6}$/.test(body.primaryColor)
+      ? body.primaryColor
+      : vertical.accentColor;
+    const planCode = body?.planCode ? toInternalPlanCode(String(body.planCode)) : "PRO";
 
-    if (shopName.length < 2) return fail("اسم المتجر مطلوب", 422);
-    if (ownerName.length < 2) return fail("اسم صاحب المتجر مطلوب", 422);
+    if (shopName.length < 2) return fail("اسم المتجر أو المؤسسة مطلوب", 422);
+    if (ownerName.length < 2) return fail("اسم صاحب المؤسسة مطلوب", 422);
     if (!email.includes("@")) return fail("البريد الإلكتروني غير صالح", 422);
     if (password.length < 6) return fail("كلمة المرور يجب أن تكون 6 أحرف على الأقل", 422);
 
@@ -47,12 +53,19 @@ export async function POST(req: NextRequest) {
 
     const passwordHash = await bcrypt.hash(password, 10);
     const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 3600 * 1000);
+    const branchName = city ? `${shopName} — ${city}` : "الفرع الرئيسي";
 
     const result = await prisma.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
         data: {
           slug,
           name: shopName,
+          businessTypeCode,
+          primaryColor,
+          accentColor: "#10b981",
+          invoicePrefix: "INV",
+          taxRate: 0,
+          allowNegativeStock: false,
           phone: phone || null,
           email,
           address: address || null,
@@ -70,12 +83,34 @@ export async function POST(req: NextRequest) {
       const branch = await tx.branch.create({
         data: {
           tenantId: tenant.id,
-          name: city ? `${shopName} — ${city}` : "الفرع الرئيسي",
+          name: branchName,
           code: "MAIN",
           phone: phone || null,
           address: address || null,
           city: city || null,
           isDefault: true,
+          active: true,
+        },
+      });
+
+      await tx.warehouse.create({
+        data: {
+          tenantId: tenant.id,
+          branchName,
+          name: "المخزن الرئيسي",
+          code: "WH-MAIN",
+          isDefault: true,
+          active: true,
+        },
+      });
+
+      await tx.cashRegister.create({
+        data: {
+          tenantId: tenant.id,
+          branchName,
+          name: "الصندوق الرئيسي",
+          type: "POS",
+          currentBalance: 0,
           active: true,
         },
       });
@@ -89,7 +124,7 @@ export async function POST(req: NextRequest) {
           password: passwordHash,
           phone: phone || null,
           role: "ADMIN",
-          branch: null, // Shop owner has full access to all tenant branches
+          branch: null,
           active: true,
           language: "ar",
         },
@@ -101,16 +136,18 @@ export async function POST(req: NextRequest) {
 
     await logAudit({
       userId: result.user.id,
+      tenantId: result.tenant.id,
       action: "saas.tenant_onboarded",
       entity: "tenant",
       entityId: result.tenant.id,
-      details: { slug: result.tenant.slug, planCode: result.tenant.planCode },
+      details: { slug: result.tenant.slug, businessTypeCode, planCode: result.tenant.planCode },
       ip,
     });
 
     return ok(
       {
         tenant: result.tenant,
+        vertical,
         branch: result.branch,
         user: result.user,
         trackingPath: `/tracking?shop=${result.tenant.slug}`,

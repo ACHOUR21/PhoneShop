@@ -7,6 +7,7 @@ import {
   CreditCard,
   Crown,
   FileText,
+  Landmark,
   LayoutDashboard,
   LogOut,
   Package,
@@ -15,6 +16,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   Smartphone,
+  Sparkles,
   Users,
   Wallet,
   Wrench,
@@ -24,42 +26,56 @@ import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useShopSettings } from "@/hooks/use-shop-settings";
+import { useTenantContext } from "@/hooks/use-tenant-context";
 import { useTranslation } from "@/hooks/use-translation";
+import type { ErpModuleKey } from "@/lib/business-verticals";
 import { hasPermission, type Permission } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 
-const NAV_ITEMS: { href: string; icon: typeof LayoutDashboard; labelKey: string; permission: Permission }[] = [
-  { href: "/dashboard", icon: LayoutDashboard, labelKey: "nav.dashboard", permission: "dashboard.view" },
-  { href: "/repairs", icon: Wrench, labelKey: "nav.repairs", permission: "repairs.view" },
-  { href: "/customers", icon: Users, labelKey: "nav.customers", permission: "customers.view" },
-  { href: "/sales", icon: ShoppingCart, labelKey: "nav.sales", permission: "sales.view" },
-  { href: "/inventory", icon: Package, labelKey: "nav.inventory", permission: "inventory.view" },
-  { href: "/transfers", icon: ArrowLeftRight, labelKey: "nav.transfers", permission: "inventory.view" },
-  { href: "/trade-ins", icon: RefreshCw, labelKey: "nav.tradeIns", permission: "inventory.view" },
-  { href: "/purchase-orders", icon: ShoppingBag, labelKey: "nav.purchaseOrders", permission: "purchasing.view" },
-  { href: "/suppliers", icon: Building2, labelKey: "nav.suppliers", permission: "purchasing.view" },
-  { href: "/expenses", icon: Wallet, labelKey: "nav.expenses", permission: "expenses.view" },
-  { href: "/reports", icon: BarChart3, labelKey: "nav.reports", permission: "reports.view" },
+const NAV_ITEMS: {
+  href: string;
+  icon: typeof LayoutDashboard;
+  labelKey: string;
+  permission: Permission;
+  moduleKey?: ErpModuleKey;
+}[] = [
+  { href: "/dashboard", icon: LayoutDashboard, labelKey: "nav.dashboard", permission: "dashboard.view", moduleKey: "dashboard" },
+  { href: "/sales", icon: ShoppingCart, labelKey: "nav.sales", permission: "sales.view", moduleKey: "pos" },
+  { href: "/repairs", icon: Wrench, labelKey: "nav.repairs", permission: "repairs.view", moduleKey: "repairs" },
+  { href: "/inventory", icon: Package, labelKey: "nav.inventory", permission: "inventory.view", moduleKey: "inventory" },
+  { href: "/transfers", icon: ArrowLeftRight, labelKey: "nav.transfers", permission: "inventory.view", moduleKey: "transfers" },
+  { href: "/trade-ins", icon: RefreshCw, labelKey: "nav.tradeIns", permission: "inventory.view", moduleKey: "trade_ins" },
+  { href: "/purchase-orders", icon: ShoppingBag, labelKey: "nav.purchaseOrders", permission: "purchasing.view", moduleKey: "purchasing" },
+  { href: "/suppliers", icon: Building2, labelKey: "nav.suppliers", permission: "purchasing.view", moduleKey: "suppliers" },
+  { href: "/customers", icon: Users, labelKey: "nav.customers", permission: "customers.view", moduleKey: "customers" },
+  { href: "/treasury", icon: Landmark, labelKey: "nav.treasury", permission: "treasury.view", moduleKey: "treasury" },
+  { href: "/expenses", icon: Wallet, labelKey: "nav.expenses", permission: "expenses.view", moduleKey: "expenses" },
+  { href: "/reports", icon: BarChart3, labelKey: "nav.reports", permission: "reports.view", moduleKey: "reports" },
+  { href: "/ai-assistant", icon: Sparkles, labelKey: "nav.aiAssistant", permission: "ai.use", moduleKey: "ai_assistant" },
   { href: "/users", icon: Users, labelKey: "nav.users", permission: "users.manage" },
   { href: "/billing", icon: CreditCard, labelKey: "nav.billing", permission: "settings.manage" },
   { href: "/settings", icon: Settings, labelKey: "nav.settings", permission: "settings.manage" },
 ];
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const { shopName } = useShopSettings();
+  const { tenant, vertical, hasModule, primaryColor } = useTenantContext();
   const pathname = usePathname();
   const { data: session } = useSession();
   const sessionUser = session?.user as { role?: string; tenantId?: string; isSuperAdmin?: boolean } | undefined;
   const role = sessionUser?.role ?? "VIEWER";
   const canSuperAdmin =
     Boolean(sessionUser?.isSuperAdmin) ||
-    (role === "ADMIN" && (!sessionUser?.tenantId || sessionUser.tenantId === "default-tenant"));
+    ((role === "ADMIN" || role === "SUPER_ADMIN") && (!sessionUser?.tenantId || sessionUser.tenantId === "default-tenant"));
 
-  // Settings visible to everyone (profile prefs), users/billing only for admins
-  const items = NAV_ITEMS.filter(
-    (item) => item.href === "/settings" || hasPermission(role, item.permission)
-  );
+  const displayName = tenant?.name || shopName;
+  const verticalLabel = vertical.label[language as "ar" | "fr" | "en"] ?? vertical.label.ar;
+
+  const items = NAV_ITEMS.filter((item) => {
+    if (item.moduleKey && !hasModule(item.moduleKey)) return false;
+    return item.href === "/settings" || hasPermission(role, item.permission);
+  });
 
   return (
     <>
@@ -74,11 +90,17 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         )}
       >
         <div className="flex h-16 items-center justify-between border-b px-4">
-          <Link href="/dashboard" className="flex items-center gap-2 min-w-0" onClick={onClose}>
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <Link href="/dashboard" className="flex items-center gap-2.5 min-w-0" onClick={onClose}>
+            <span
+              className="flex size-9 shrink-0 items-center justify-center rounded-lg text-white shadow-sm"
+              style={{ backgroundColor: primaryColor }}
+            >
               <Smartphone className="size-5" />
             </span>
-            <span className="font-bold text-lg truncate">{shopName}</span>
+            <div className="min-w-0">
+              <p className="font-bold text-sm leading-tight truncate">{displayName}</p>
+              <p className="text-[11px] text-muted-foreground truncate">{verticalLabel}</p>
+            </div>
           </Link>
           <button onClick={onClose} className="rounded-md p-1 hover:bg-accent lg:hidden cursor-pointer" aria-label="Close menu">
             <X className="size-5" />
@@ -97,9 +119,10 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                 className={cn(
                   "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
                   active
-                    ? "bg-primary text-primary-foreground shadow"
+                    ? "text-white shadow-sm"
                     : "text-muted-foreground hover:bg-accent hover:text-foreground"
                 )}
+                style={active ? { backgroundColor: primaryColor } : undefined}
               >
                 <Icon className="size-4 shrink-0" />
                 {t(item.labelKey)}
