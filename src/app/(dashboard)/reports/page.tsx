@@ -1,10 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, Download, FileSpreadsheet, Printer, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { BarChart3, Download, FileSpreadsheet, FileText, Printer, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
+import { ExecutiveReportDialog } from "@/components/erp/executive-report-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -31,12 +32,13 @@ function defaultFrom(days: number) {
 }
 
 export default function ReportsPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const canExport = usePermission("reports.export");
   const [from, setFrom] = useState(() => defaultFrom(29));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [loadingModule, setLoadingModule] = useState<string | null>(null);
   const [zReportShiftId, setZReportShiftId] = useState<string | null>(null);
+  const [execReportOpen, setExecReportOpen] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["reports-summary", from, to],
@@ -115,10 +117,16 @@ export default function ReportsPage() {
         title={t("reports.title")}
         description={t("reports.subtitle")}
         action={
-          <Button variant="outline" size="sm" className="no-print" onClick={() => window.print()}>
-            <Printer className="size-4" />
-            {t("common.print")}
-          </Button>
+          <div className="flex flex-wrap gap-2 no-print">
+            <Button size="sm" onClick={() => setExecReportOpen(true)} disabled={!data}>
+              <FileText className="size-4" />
+              {language === "ar" ? "تقرير PDF (الأرباح والديون)" : language === "fr" ? "Rapport PDF (P&L & Créances)" : "PDF Report (P&L & Debts)"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => window.print()}>
+              <Printer className="size-4" />
+              {t("common.print")}
+            </Button>
+          </div>
         }
       />
 
@@ -643,6 +651,13 @@ export default function ReportsPage() {
       )}
 
       <ZReportDialog shiftId={zReportShiftId} onClose={() => setZReportShiftId(null)} />
+      <ExecutiveReportDialog
+        open={execReportOpen}
+        onOpenChange={setExecReportOpen}
+        from={from}
+        to={to}
+        reportData={data ?? null}
+      />
     </div>
   );
 }

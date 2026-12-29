@@ -58,6 +58,7 @@ let supplierReturnsPOST: typeof import("@/app/api/suppliers/[id]/returns/route")
 let salesQuotesGET: typeof import("@/app/api/sales/quotes/route").GET;
 let salesQuotesPOST: typeof import("@/app/api/sales/quotes/route").POST;
 let salesQuoteConvertPOST: typeof import("@/app/api/sales/quotes/[id]/convert/route").POST;
+let batchesExpiringGET: typeof import("@/app/api/products/batches/expiring/route").GET;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -123,6 +124,7 @@ beforeAll(async () => {
   salesQuotesGET = sqRoute.GET;
   salesQuotesPOST = sqRoute.POST;
   salesQuoteConvertPOST = (await import("@/app/api/sales/quotes/[id]/convert/route")).POST;
+  batchesExpiringGET = (await import("@/app/api/products/batches/expiring/route")).GET;
 });
 
 afterAll(async () => {
@@ -951,5 +953,68 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
       { params: Promise.resolve({ id: quoteJson.id }) },
     );
     expect(crossQuoteConv.status).toBe(404);
+  });
+
+  it("10. Wave 2.5: Batch Expiry Alerts Dashboard, At-Risk Stock Valuation, Status Filtering & Cross-Tenant Isolation", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // Add 1 EXPIRED batch (5 days ago, qty 4, unitCost 150 -> value 600) and 1 OK batch (180 days ahead, qty 6, unitCost 150)
+    const fiveDaysAgo = new Date(Date.now() - 5 * 86_400_000).toISOString();
+    const sixMonthsAhead = new Date(Date.now() + 180 * 86_400_000).toISOString();
+
+    const expRes = await batchesPOST(
+      jsonReq(`http://localhost/api/products/${milkProductId}/batches`, "POST", {
+        batchNumber: "LOT-EXPIRED-01",
+        expiryDate: fiveDaysAgo,
+        quantity: 4,
+        unitCost: 150,
+      }),
+      { params: Promise.resolve({ id: milkProductId }) },
+    );
+    expect(expRes.status).toBe(201);
+
+    const okRes = await batchesPOST(
+      jsonReq(`http://localhost/api/products/${milkProductId}/batches`, "POST", {
+        batchNumber: "LOT-FRESH-99",
+        expiryDate: sixMonthsAhead,
+        quantity: 6,
+        unitCost: 150,
+      }),
+      { params: Promise.resolve({ id: milkProductId }) },
+    );
+    expect(okRes.status).toBe(201);
+
+    // Query full Batch Expiry dashboard (30d window)
+    const allRes = await batchesExpiringGET(new NextRequest("http://localhost/api/products/batches/expiring?days=30"));
+    expect(allRes.status).toBe(200);
+    const allJson = await allRes.json();
+    expect(allJson.summary.expiredCount).toBe(1);
+    expect(allJson.summary.expiringSoonCount).toBeGreaterThanOrEqual(1);
+    expect(allJson.summary.okCount).toBeGreaterThanOrEqual(1);
+    expect(allJson.summary.expiredValue).toBe(600);
+    expect(allJson.summary.atRiskValue).toBeGreaterThanOrEqual(1700);
+    // Expired batch must be sorted first (lowest daysRemaining)
+    expect(allJson.data[0].batchNumber).toBe("LOT-EXPIRED-01");
+    expect(allJson.data[0].expiryStatus).toBe("EXPIRED");
+    expect(allJson.data[0].daysRemaining).toBeLessThan(0);
+
+    // Status filter: expired only
+    const expOnly = await (
+      await batchesExpiringGET(new NextRequest("http://localhost/api/products/batches/expiring?days=30&status=expired"))
+    ).json();
+    expect(expOnly.data.length).toBe(1);
+    expect(expOnly.data[0].expiryStatus).toBe("EXPIRED");
+
+    // Cross-tenant check: Apparel tenant MUST see 0 batches from Grocery
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const crossBatches = await (
+      await batchesExpiringGET(new NextRequest("http://localhost/api/products/batches/expiring?days=30"))
+    ).json();
+    expect(crossBatches.data.length).toBe(0);
+    expect(crossBatches.summary.totalBatches).toBe(0);
   });
 });

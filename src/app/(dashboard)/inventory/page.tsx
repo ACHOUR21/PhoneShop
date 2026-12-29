@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Barcode, Boxes, ClipboardCheck, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload, Warehouse } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Barcode, Boxes, CalendarClock, ClipboardCheck, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload, Warehouse } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { BatchExpiryDialog } from "@/components/erp/batch-expiry-dialog";
 import { CustomFieldsInputs, parseCustomValues } from "@/components/erp/custom-fields-inputs";
 import { InventoryErpDialog } from "@/components/erp/inventory-erp-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -17,10 +18,11 @@ import { StockBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePermission } from "@/hooks/use-permission";
+import { useShopSettings } from "@/hooks/use-shop-settings";
 import { useTranslation } from "@/hooks/use-translation";
 import { PRODUCT_UNITS } from "@/lib/business-verticals";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
-import { formatCurrency, formatDateTime } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface ProductRow {
   id: string;
@@ -38,6 +40,24 @@ interface ProductRow {
   customValuesJson?: string | null;
 }
 
+interface StocktakeReceipt {
+  reference: string;
+  reason?: string;
+  appliedAt: string;
+  adjustedCount: number;
+  netUnitsDelta: number;
+  netValueDelta: number;
+  adjustments: {
+    productId: string;
+    sku: string;
+    name: string;
+    beforeQty: number;
+    afterQty: number;
+    delta: number;
+    valueDelta: number;
+  }[];
+}
+
 const EMPTY = {
   sku: "",
   name: "",
@@ -53,7 +73,8 @@ const EMPTY = {
 };
 
 export default function InventoryPage() {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
+  const shop = useShopSettings();
   const canEdit = usePermission("inventory.edit");
   const queryClient = useQueryClient();
 
@@ -88,6 +109,10 @@ export default function InventoryPage() {
   const [stocktakeReason, setStocktakeReason] = useState("");
   const [countedMap, setCountedMap] = useState<Record<string, string>>({});
   const [applyingStocktake, setApplyingStocktake] = useState(false);
+  const [stocktakeReceipt, setStocktakeReceipt] = useState<StocktakeReceipt | null>(null);
+
+  // Batch Expiry Alerts Dashboard modal
+  const [batchExpiryOpen, setBatchExpiryOpen] = useState(false);
 
   // Smart ERP Variants / Batches / Warehouses modal
   const [erpDialogOpen, setErpDialogOpen] = useState(false);
@@ -194,7 +219,15 @@ export default function InventoryPage() {
         return;
       }
       toast.success(t("common.saved"), { description: `${d.reference} (${d.adjustedCount})` });
-      setStocktakeOpen(false);
+      setStocktakeReceipt({
+        reference: d.reference,
+        reason: stocktakeReason.trim() || undefined,
+        appliedAt: new Date().toISOString(),
+        adjustedCount: d.adjustedCount ?? 0,
+        netUnitsDelta: d.netUnitsDelta ?? 0,
+        netValueDelta: d.netValueDelta ?? 0,
+        adjustments: d.adjustments ?? [],
+      });
       setCountedMap({});
       setStocktakeReason("");
       setStocktakeSearch("");
@@ -329,6 +362,7 @@ export default function InventoryPage() {
 
   const products: ProductRow[] = data?.data ?? [];
   const stockValue = data?.stockValue ?? 0;
+  const expiringBatchesCount = Number(data?.expiringBatchesCount ?? 0);
 
   return (
     <div>
@@ -336,33 +370,50 @@ export default function InventoryPage() {
         title={t("inventory.title")}
         description={`${t("inventory.subtitle")} — ${t("inventory.value")}: ${formatCurrency(stockValue)}`}
         action={
-          canEdit ? (
-            <div className="flex flex-wrap gap-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setErpDialogProduct(null);
-                  setErpDialogTab("warehouses");
-                  setErpDialogOpen(true);
-                }}
-              >
-                <Warehouse className="size-4" />
-                {t("erp.warehouses")}
-              </Button>
-              <Button variant="outline" onClick={() => setStocktakeOpen(true)}>
-                <ClipboardCheck className="size-4" />
-                {t("inventory.stocktake")}
-              </Button>
-              <Button variant="outline" onClick={() => setImportOpen(true)}>
-                <Upload className="size-4" />
-                {t("inventory.importCsv")}
-              </Button>
-              <Button onClick={openCreate}>
-                <Plus className="size-4" />
-                {t("inventory.new")}
-              </Button>
-            </div>
-          ) : undefined
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => setBatchExpiryOpen(true)}>
+              <CalendarClock className="size-4" />
+              {language === "ar" ? "صلاحية الدفعات" : language === "fr" ? "Lots & Expiration" : "Batch Expiry"}
+              {expiringBatchesCount > 0 && (
+                <Badge variant="warning" className="ms-1 px-1.5 py-0 text-[10px] tabular-nums">
+                  {expiringBatchesCount}
+                </Badge>
+              )}
+            </Button>
+            {canEdit && (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setErpDialogProduct(null);
+                    setErpDialogTab("warehouses");
+                    setErpDialogOpen(true);
+                  }}
+                >
+                  <Warehouse className="size-4" />
+                  {t("erp.warehouses")}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setStocktakeReceipt(null);
+                    setStocktakeOpen(true);
+                  }}
+                >
+                  <ClipboardCheck className="size-4" />
+                  {t("inventory.stocktake")}
+                </Button>
+                <Button variant="outline" onClick={() => setImportOpen(true)}>
+                  <Upload className="size-4" />
+                  {t("inventory.importCsv")}
+                </Button>
+                <Button onClick={openCreate}>
+                  <Plus className="size-4" />
+                  {t("inventory.new")}
+                </Button>
+              </>
+            )}
+          </div>
         }
       />
 
@@ -817,113 +868,293 @@ export default function InventoryPage() {
       </Dialog>
 
       {/* Physical Inventory Stocktake / Audit modal */}
-      <Dialog open={stocktakeOpen} onOpenChange={setStocktakeOpen} className="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <ClipboardCheck className="size-5 text-primary" />
-            {t("inventory.stocktake")}
-          </DialogTitle>
-          <DialogDescription>{t("inventory.stocktakeDesc")}</DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submitStocktake} className="space-y-3">
-          <div className="grid gap-2 sm:grid-cols-2">
-            <div className="relative">
-              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder={t("common.search")}
-                value={stocktakeSearch}
-                onChange={(e) => setStocktakeSearch(e.target.value)}
-                className="ps-9"
-              />
-            </div>
-            <Input
-              placeholder={t("inventory.reason")}
-              value={stocktakeReason}
-              onChange={(e) => setStocktakeReason(e.target.value)}
-            />
-          </div>
+      <Dialog
+        open={stocktakeOpen}
+        onOpenChange={(next) => {
+          setStocktakeOpen(next);
+          if (!next) setStocktakeReceipt(null);
+        }}
+        className="max-w-3xl"
+      >
+        {stocktakeReceipt ? (
+          <div className="space-y-4">
+            <div className="space-y-4 rounded-xl border bg-background p-5 print:border-0 print:p-0">
+              <div className="flex items-start justify-between gap-4 border-b pb-3">
+                <div>
+                  <h3 className="text-base font-extrabold">{shop.shopName || "PhoneShop Pro"}</h3>
+                  {shop.settings?.shop_address && (
+                    <p className="text-xs text-muted-foreground">{shop.settings.shop_address}</p>
+                  )}
+                  {shop.settings?.shop_phone && (
+                    <p className="text-xs text-muted-foreground" dir="ltr">
+                      {shop.settings.shop_phone}
+                    </p>
+                  )}
+                </div>
+                <div className="text-end">
+                  <p className="text-sm font-extrabold text-primary">
+                    {language === "ar"
+                      ? "سند اعتماد الجرد الفعلي للمخزون"
+                      : language === "fr"
+                        ? "PROCÈS-VERBAL D'INVENTAIRE"
+                        : "STOCKTAKE AUDIT REPORT"}
+                  </p>
+                  <p className="font-mono text-xs font-bold" dir="ltr">
+                    {stocktakeReceipt.reference}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground tabular-nums">
+                    {formatDateTime(stocktakeReceipt.appliedAt)}
+                  </p>
+                </div>
+              </div>
 
-          <div className="max-h-72 overflow-y-auto rounded-lg border">
-            <table className="w-full text-xs">
-              <thead className="sticky top-0 bg-muted/90 backdrop-blur">
-                <tr>
-                  <th className="p-2 text-start">{t("inventory.product")}</th>
-                  <th className="p-2 text-center">{t("inventory.systemQty")}</th>
-                  <th className="p-2 text-center">{t("inventory.countedQty")}</th>
-                  <th className="p-2 text-end">{t("inventory.variance")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {stocktakeProducts
-                  .filter((p) => {
-                    const q = stocktakeSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
-                  })
-                  .map((p) => {
-                    const raw = countedMap[p.id];
-                    const hasVal = raw !== undefined && raw !== "";
-                    const parsed = hasVal ? Math.max(0, Math.floor(Number(raw))) : p.quantity;
-                    const delta = Number.isNaN(parsed) ? 0 : parsed - p.quantity;
-                    return (
-                      <tr key={p.id} className={delta !== 0 ? "bg-amber-500/5" : ""}>
+              {stocktakeReceipt.reason && (
+                <p className="text-xs text-muted-foreground">
+                  {t("inventory.reason")}: <strong className="text-foreground">{stocktakeReceipt.reason}</strong>
+                </p>
+              )}
+
+              <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted/40 p-3 text-center text-xs">
+                <div>
+                  <p className="text-muted-foreground">{t("inventory.adjustedItems")}</p>
+                  <p className="mt-0.5 text-base font-bold tabular-nums">{stocktakeReceipt.adjustedCount}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">{t("inventory.variance")}</p>
+                  <p
+                    className={`mt-0.5 text-base font-bold tabular-nums ${
+                      stocktakeReceipt.netUnitsDelta < 0 ? "text-destructive" : "text-emerald-600"
+                    }`}
+                  >
+                    {stocktakeReceipt.netUnitsDelta > 0 ? "+" : ""}
+                    {stocktakeReceipt.netUnitsDelta}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground">
+                    {language === "ar" ? "فارق القيمة" : language === "fr" ? "Écart valeur" : "Value Variance"}
+                  </p>
+                  <p
+                    className={`mt-0.5 text-base font-bold tabular-nums ${
+                      stocktakeReceipt.netValueDelta < 0 ? "text-destructive" : "text-emerald-600"
+                    }`}
+                  >
+                    {formatCurrency(stocktakeReceipt.netValueDelta)}
+                  </p>
+                </div>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto rounded-lg border print:max-h-none">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/60">
+                    <tr>
+                      <th className="p-2 text-start">{t("inventory.product")}</th>
+                      <th className="p-2 text-center">{t("inventory.systemQty")}</th>
+                      <th className="p-2 text-center">{t("inventory.countedQty")}</th>
+                      <th className="p-2 text-center">{t("inventory.variance")}</th>
+                      <th className="p-2 text-end">{language === "ar" ? "فارق التكلفة" : "Value Δ"}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {stocktakeReceipt.adjustments.map((adj) => (
+                      <tr key={adj.productId}>
                         <td className="p-2">
-                          <p className="font-medium">{p.name}</p>
-                          <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">{p.sku}</p>
+                          <p className="font-medium">{adj.name}</p>
+                          <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">
+                            {adj.sku}
+                          </p>
                         </td>
-                        <td className="p-2 text-center font-semibold">{p.quantity}</td>
-                        <td className="p-2 text-center">
-                          <Input
-                            type="number"
-                            min="0"
-                            placeholder={String(p.quantity)}
-                            value={raw ?? ""}
-                            onChange={(e) => setCountedMap((m) => ({ ...m, [p.id]: e.target.value }))}
-                            className="mx-auto h-7 w-20 text-center"
-                            dir="ltr"
-                          />
-                        </td>
+                        <td className="p-2 text-center tabular-nums">{adj.beforeQty}</td>
+                        <td className="p-2 text-center font-semibold tabular-nums">{adj.afterQty}</td>
                         <td
-                          className={`p-2 text-end font-bold ${
-                            delta > 0 ? "text-emerald-600" : delta < 0 ? "text-destructive" : "text-muted-foreground"
+                          className={`p-2 text-center font-bold tabular-nums ${
+                            adj.delta < 0 ? "text-destructive" : "text-emerald-600"
                           }`}
                         >
-                          {delta === 0 ? "0" : delta > 0 ? `+${delta}` : delta}
+                          {adj.delta > 0 ? `+${adj.delta}` : adj.delta}
+                        </td>
+                        <td
+                          className={`p-2 text-end font-semibold tabular-nums ${
+                            adj.valueDelta < 0 ? "text-destructive" : "text-emerald-600"
+                          }`}
+                        >
+                          {formatCurrency(adj.valueDelta)}
                         </td>
                       </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
-            <span>
-              {t("inventory.adjustedItems")}: <strong>{stocktakeChanges.length}</strong>
-            </span>
-            <span>
-              {t("inventory.variance")}:{" "}
-              <strong
-                className={
-                  stocktakeChanges.reduce((s, c) => s + c.delta, 0) < 0 ? "text-destructive" : "text-emerald-600"
-                }
+              <div className="grid grid-cols-2 gap-6 pt-6 text-center text-xs text-muted-foreground">
+                <div className="border-t border-dashed pt-2">
+                  {language === "ar" ? "توقيع مسؤول الجرد" : language === "fr" ? "Responsable inventaire" : "Auditor Signature"}
+                </div>
+                <div className="border-t border-dashed pt-2">
+                  {language === "ar" ? "توقيع المدير" : language === "fr" ? "Direction" : "Manager Signature"}
+                </div>
+              </div>
+            </div>
+
+            <DialogFooter className="no-print">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setStocktakeReceipt(null);
+                  setStocktakeOpen(false);
+                }}
               >
-                {stocktakeChanges.reduce((s, c) => s + c.delta, 0) > 0 ? "+" : ""}
-                {stocktakeChanges.reduce((s, c) => s + c.delta, 0)} (
-                {formatCurrency(stocktakeChanges.reduce((s, c) => s + c.valueDelta, 0))})
-              </strong>
-            </span>
+                {t("common.close")}
+              </Button>
+              <Button onClick={() => window.print()}>
+                <Printer className="size-4" />
+                {t("common.print")}
+              </Button>
+            </DialogFooter>
           </div>
+        ) : (
+          <>
+            <DialogHeader className="no-print">
+              <DialogTitle className="flex items-center gap-2">
+                <ClipboardCheck className="size-5 text-primary" />
+                {t("inventory.stocktake")}
+              </DialogTitle>
+              <DialogDescription>{t("inventory.stocktakeDesc")}</DialogDescription>
+            </DialogHeader>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setStocktakeOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button type="submit" disabled={applyingStocktake || stocktakeChanges.length === 0}>
-              {applyingStocktake ? t("common.loading") : t("inventory.applyStocktake")}
-            </Button>
-          </DialogFooter>
-        </form>
+            {/* Print-only Count Sheet Header */}
+            <div className="hidden print:flex items-start justify-between border-b pb-3 text-xs">
+              <div>
+                <p className="text-base font-bold">{shop.shopName || "PhoneShop Pro"}</p>
+                {shop.settings?.shop_address && <p>{shop.settings.shop_address}</p>}
+              </div>
+              <div className="text-end">
+                <p className="text-sm font-bold">
+                  {language === "ar" ? "ورقة الجرد الفعلي للمخزون" : language === "fr" ? "Feuille de comptage" : "Stocktake Count Sheet"}
+                </p>
+                <p className="tabular-nums">{formatDate(new Date().toISOString())}</p>
+              </div>
+            </div>
+
+            <form onSubmit={submitStocktake} className="space-y-3">
+              <div className="grid gap-2 sm:grid-cols-2 no-print">
+                <div className="relative">
+                  <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder={t("common.search")}
+                    value={stocktakeSearch}
+                    onChange={(e) => setStocktakeSearch(e.target.value)}
+                    className="ps-9"
+                  />
+                </div>
+                <Input
+                  placeholder={t("inventory.reason")}
+                  value={stocktakeReason}
+                  onChange={(e) => setStocktakeReason(e.target.value)}
+                />
+              </div>
+
+              <div className="max-h-72 overflow-y-auto rounded-lg border print:max-h-none">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-muted/90 backdrop-blur">
+                    <tr>
+                      <th className="p-2 text-start">{t("inventory.product")}</th>
+                      <th className="p-2 text-center">{t("inventory.systemQty")}</th>
+                      <th className="p-2 text-center">{t("inventory.countedQty")}</th>
+                      <th className="p-2 text-end">{t("inventory.variance")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {stocktakeProducts
+                      .filter((p) => {
+                        const q = stocktakeSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q);
+                      })
+                      .map((p) => {
+                        const raw = countedMap[p.id];
+                        const hasVal = raw !== undefined && raw !== "";
+                        const parsed = hasVal ? Math.max(0, Math.floor(Number(raw))) : p.quantity;
+                        const delta = Number.isNaN(parsed) ? 0 : parsed - p.quantity;
+                        return (
+                          <tr key={p.id} className={delta !== 0 ? "bg-amber-500/5" : ""}>
+                            <td className="p-2">
+                              <p className="font-medium">{p.name}</p>
+                              <p className="font-mono text-[10px] text-muted-foreground" dir="ltr">
+                                {p.sku}
+                              </p>
+                            </td>
+                            <td className="p-2 text-center font-semibold tabular-nums">{p.quantity}</td>
+                            <td className="p-2 text-center">
+                              <Input
+                                type="number"
+                                min="0"
+                                placeholder={String(p.quantity)}
+                                value={raw ?? ""}
+                                onChange={(e) => setCountedMap((m) => ({ ...m, [p.id]: e.target.value }))}
+                                className="mx-auto h-7 w-20 text-center no-print"
+                                dir="ltr"
+                              />
+                              <span className="hidden print:inline-block min-w-14 border-b border-dashed pb-0.5 tabular-nums">
+                                {hasVal ? parsed : ""}
+                              </span>
+                            </td>
+                            <td
+                              className={`p-2 text-end font-bold tabular-nums ${
+                                delta > 0 ? "text-emerald-600" : delta < 0 ? "text-destructive" : "text-muted-foreground"
+                              }`}
+                            >
+                              {delta === 0 ? "0" : delta > 0 ? `+${delta}` : delta}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs">
+                <span>
+                  {t("inventory.adjustedItems")}: <strong className="tabular-nums">{stocktakeChanges.length}</strong>
+                </span>
+                <span>
+                  {t("inventory.variance")}:{" "}
+                  <strong
+                    className={`tabular-nums ${
+                      stocktakeChanges.reduce((s, c) => s + c.delta, 0) < 0 ? "text-destructive" : "text-emerald-600"
+                    }`}
+                  >
+                    {stocktakeChanges.reduce((s, c) => s + c.delta, 0) > 0 ? "+" : ""}
+                    {stocktakeChanges.reduce((s, c) => s + c.delta, 0)} (
+                    {formatCurrency(stocktakeChanges.reduce((s, c) => s + c.valueDelta, 0))})
+                  </strong>
+                </span>
+              </div>
+
+              <div className="hidden print:grid grid-cols-2 gap-6 pt-8 text-center text-xs text-muted-foreground">
+                <div className="border-t border-dashed pt-2">
+                  {language === "ar" ? "توقيع مسؤول الجرد" : "Auditor Signature"}
+                </div>
+                <div className="border-t border-dashed pt-2">
+                  {language === "ar" ? "توقيع المدير" : "Manager Signature"}
+                </div>
+              </div>
+
+              <DialogFooter className="no-print">
+                <Button type="button" variant="outline" onClick={() => window.print()}>
+                  <Printer className="size-4" />
+                  {language === "ar" ? "طباعة ورقة الجرد" : language === "fr" ? "Imprimer la feuille" : "Print Sheet"}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setStocktakeOpen(false)}>
+                  {t("common.cancel")}
+                </Button>
+                <Button type="submit" disabled={applyingStocktake || stocktakeChanges.length === 0}>
+                  {applyingStocktake ? t("common.loading") : t("inventory.applyStocktake")}
+                </Button>
+              </DialogFooter>
+            </form>
+          </>
+        )}
       </Dialog>
 
       <Dialog open={!!deleteId} onOpenChange={(o) => !o && setDeleteId(null)}>
@@ -942,6 +1173,7 @@ export default function InventoryPage() {
         product={erpDialogProduct}
         initialTab={erpDialogTab}
       />
+      <BatchExpiryDialog open={batchExpiryOpen} onOpenChange={setBatchExpiryOpen} />
     </div>
   );
 }

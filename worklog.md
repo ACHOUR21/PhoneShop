@@ -291,3 +291,17 @@ Work Log:
 - Printable Treasury Receipt & Payment Vouchers:
   - Added Print action per CashTransaction row in /treasury opening a branded printable Receipt Voucher (سند قبض), Payment Voucher (سند دفع), or Transfer Voucher (سند تحويل خزينة) with reference, register, balance before/after, amount in words (AR/FR), actor, and signature lines.
 - Verification: Expanded src/__tests__/smart-erp.test.ts (Test 9) verifying Supplier Ratings, atomic Supplier Returns (+ 422 stock guard + cross-tenant 404), Sales Quotations (zero stock deduction) -> 1-click conversion (+ 409 double-conversion guard + cross-tenant 404); verified 129/129 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
+---
+Task ID: v2.5-batch-expiry-stocktake-vouchers-executive-pdf
+Agent: Antigravity
+Task: Batch Expiry & At-Risk Capital Dashboard, Printable Physical Stocktake Audit Vouchers & Executive P&L + Debts PDF Report
+
+Work Log:
+- Batch Expiry & Lot Alerts Dashboard:
+  - Created tenant-isolated GET /api/products/batches/expiring endpoint classifying active inventory batches into EXPIRED, EXPIRING_SOON (configurable 15-90d horizon), and OK with at-risk stock valuation (expiredValue, expiringSoonValue, atRiskValue).
+  - Built BatchExpiryDialog (src/components/erp/batch-expiry-dialog.tsx) with summary KPIs, horizon selector, status filters, and printable expiry audit sheet; wired trigger button with live expiringBatchesCount badge in /inventory.
+- Printable Physical Stocktake Audit Sheets & Signed Post-Commit Vouchers:
+  - Upgraded the Stocktake modal in src/app/(dashboard)/inventory/page.tsx to support printing a formal Stocktake Count Sheet (with write-in blanks and signature lines) before committing AND rendering a signed Post-Commit Stocktake Variance Voucher (ST-... reference, unit/cost variance breakdown, and auditor/manager signatures) immediately after applying adjustments.
+- Executive Printable P&L & Debts PDF Report:
+  - Built ExecutiveReportDialog (src/components/erp/executive-report-dialog.tsx) mounted in /reports generating a formal PDF-ready financial statement covering P&L (sales, repairs, COGS, gross/net profit & margins with AR/FR amount-in-words), payment & expense breakdowns, branch performance, dead stock capital, and live customer receivables from /api/debts — strictly honoring profits.view and debts.view RBAC permissions.
+- Verification: Expanded src/__tests__/smart-erp.test.ts (Test 10) covering expired/expiring/healthy batch classification, at-risk capital valuation, status filtering, and zero-leak cross-tenant isolation; verified 130/130 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
