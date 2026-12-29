@@ -820,6 +820,7 @@ const ar: Record<string, string> = {
   "common.reference": "المرجع",
   "common.type": "النوع",
   "common.amount": "المبلغ",
+  "common.quantity": "الكمية",
   "erp.warehouses": "المخازن",
   "erp.variants": "الألوان والمقاسات",
   "erp.batches": "الدفعات والصلاحية",

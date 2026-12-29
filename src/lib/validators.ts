@@ -46,7 +46,9 @@ export const customerSchema = z.object({
   email: z.string().email().optional().or(z.literal("")),
   address: z.string().max(255).optional(),
   city: z.string().max(100).optional(),
+  segment: z.enum(["REGULAR", "VIP", "WHOLESALE", "CORPORATE"]).optional(),
   notes: z.string().max(1000).optional(),
+  customValuesJson: z.string().max(4000).optional().nullable(),
 });
 
 export const repairSchema = z.object({

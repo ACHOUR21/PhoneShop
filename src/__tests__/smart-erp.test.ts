@@ -48,6 +48,9 @@ let billingPOST: typeof import("@/app/api/billing/route").POST;
 let productPATCH: typeof import("@/app/api/products/[id]/route").PATCH;
 let dashboardStatsGET: typeof import("@/app/api/dashboard/stats/route").GET;
 let searchGET: typeof import("@/app/api/search/route").GET;
+let customersGET: typeof import("@/app/api/customers/route").GET;
+let customerPATCH: typeof import("@/app/api/customers/[id]/route").PATCH;
+let reportsSummaryGET: typeof import("@/app/api/reports/summary/route").GET;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -84,7 +87,10 @@ beforeAll(async () => {
   const batchRoute = await import("@/app/api/products/[id]/batches/route");
   batchesPOST = batchRoute.POST;
   batchesGET = batchRoute.GET;
-  customersPOST = (await import("@/app/api/customers/route")).POST;
+  const custRoute = await import("@/app/api/customers/route");
+  customersPOST = custRoute.POST;
+  customersGET = custRoute.GET;
+  customerPATCH = (await import("@/app/api/customers/[id]/route")).PATCH;
   salesPOST = (await import("@/app/api/sales/route")).POST;
   const instRoute = await import("@/app/api/sales/[id]/installments/route");
   installmentsGET = instRoute.GET;
@@ -100,6 +106,7 @@ beforeAll(async () => {
   productPATCH = (await import("@/app/api/products/[id]/route")).PATCH;
   dashboardStatsGET = (await import("@/app/api/dashboard/stats/route")).GET;
   searchGET = (await import("@/app/api/search/route")).GET;
+  reportsSummaryGET = (await import("@/app/api/reports/summary/route")).GET;
 });
 
 afterAll(async () => {
@@ -720,5 +727,76 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     expect(crossSearchWh.warehouses.length).toBe(0);
     const crossSearchSafe = await (await searchGET(new NextRequest("http://localhost/api/search?q=%D8%A7%D9%84%D8%AE%D8%B2%D9%8A%D9%86%D8%A9"))).json();
     expect(crossSearchSafe.cashRegisters.length).toBe(0);
+  });
+
+  it("8. Wave 2.3: CRM Customer Segments & Custom Fields + Reports Dead Stock, Period Comparison & Profit RBAC", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // 1. Create VIP customer with customValuesJson, filter by segment=VIP, then PATCH to WHOLESALE
+    const vipRes = await customersPOST(
+      jsonReq("http://localhost/api/customers", "POST", {
+        name: "شركة النور للتوزيع",
+        phone: "0661998877",
+        segment: "VIP",
+        customValuesJson: JSON.stringify({ tax_id: "NIF-2026-009" }),
+      }),
+    );
+    expect(vipRes.status).toBe(201);
+    const vipCustomer = (await vipRes.json()).customer;
+    expect(vipCustomer.segment).toBe("VIP");
+    expect(vipCustomer.customValuesJson).toContain("NIF-2026-009");
+
+    const vipList = await (await customersGET(new NextRequest("http://localhost/api/customers?segment=VIP"))).json();
+    expect(vipList.data.some((c: { id: string }) => c.id === vipCustomer.id)).toBe(true);
+
+    const patchCust = await customerPATCH(
+      jsonReq(`http://localhost/api/customers/${vipCustomer.id}`, "PATCH", { segment: "WHOLESALE" }),
+      { params: Promise.resolve({ id: vipCustomer.id }) },
+    );
+    expect(patchCust.status).toBe(200);
+    expect((await patchCust.json()).customer.segment).toBe("WHOLESALE");
+
+    // 2. Reports Summary as Owner -> includes comparison, deadStock (Honey), branchPerformance & profits
+    const repOwner = await (await reportsSummaryGET(new NextRequest("http://localhost/api/reports/summary"))).json();
+    expect(repOwner.summary.canViewProfits).toBe(true);
+    expect(typeof repOwner.summary.netProfit).toBe("number");
+    expect(typeof repOwner.comparison.revenueDeltaPct).toBe("number");
+    expect(repOwner.deadStock.some((d: { sku: string }) => d.sku === "GRO-HONEY-99")).toBe(true);
+    expect(repOwner.deadStockCapital).toBeGreaterThanOrEqual(16000);
+    expect(repOwner.branchPerformance.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Reports Summary for user with reports.view ONLY (no profits.view) -> profits MUST be null!
+    const repOnlyRole = await (
+      await rolesPOST(
+        jsonReq("http://localhost/api/roles", "POST", {
+          name: "Ops Reporter",
+          permissions: ["dashboard.view", "reports.view"],
+        }),
+      )
+    ).json();
+    const opsUser = await (
+      await usersPOST(
+        jsonReq("http://localhost/api/users", "POST", {
+          name: "Nadia Ops",
+          email: "nadia@freshmart.dz",
+          password: "Password123",
+          role: "VIEWER",
+          customRoleId: repOnlyRole.role.id,
+        }),
+      )
+    ).json();
+
+    mockSession.current = {
+      user: { id: opsUser.user.id, email: "nadia@freshmart.dz", role: "VIEWER", name: "Nadia", tenantId: groceryTenantId },
+    };
+    const repLimited = await (await reportsSummaryGET(new NextRequest("http://localhost/api/reports/summary"))).json();
+    expect(repLimited.summary.canViewProfits).toBe(false);
+    expect(repLimited.summary.netProfit).toBeNull();
+    expect(repLimited.summary.cogs).toBeNull();
+    if (repLimited.topProducts.length > 0) {
+      expect(repLimited.topProducts[0].profit).toBeNull();
+    }
   });
 });

@@ -820,6 +820,7 @@ const fr: Record<string, string> = {
   "common.reference": "Référence",
   "common.type": "Type",
   "common.amount": "Montant",
+  "common.quantity": "Quantité",
   "erp.warehouses": "Entrepôts",
   "erp.variants": "Couleurs & Tailles",
   "erp.batches": "Lots & Péremption",

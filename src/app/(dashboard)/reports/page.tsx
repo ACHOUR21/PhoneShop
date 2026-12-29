@@ -138,32 +138,47 @@ export default function ReportsPage() {
         <Skeleton className="h-72" />
       ) : summary ? (
         <>
-          {/* P&L KPIs */}
+          {/* P&L KPIs with Period Comparison */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               title={t("reports.totalRevenue")}
               value={formatCurrency(summary.totalRevenue)}
               icon={<TrendingUp className="size-4" />}
-              hint={`${t("nav.sales")}: ${formatCurrency(summary.salesRevenue)} | ${t("nav.repairs")}: ${formatCurrency(summary.repairRevenue)}`}
+              trend={typeof data?.comparison?.revenueDeltaPct === "number" ? (data.comparison.revenueDeltaPct >= 0 ? "up" : "down") : "neutral"}
+              hint={
+                typeof data?.comparison?.revenueDeltaPct === "number"
+                  ? `${data.comparison.revenueDeltaPct >= 0 ? "+" : ""}${data.comparison.revenueDeltaPct}% · ${t("nav.sales")}: ${formatCurrency(summary.salesRevenue)}`
+                  : `${t("nav.sales")}: ${formatCurrency(summary.salesRevenue)} | ${t("nav.repairs")}: ${formatCurrency(summary.repairRevenue)}`
+              }
             />
-            <StatCard
-              title={t("reports.cogs")}
-              value={formatCurrency(summary.cogs)}
-              icon={<BarChart3 className="size-4" />}
-              hint={`${t("reports.grossProfit")}: ${formatCurrency(summary.grossProfit)} (${summary.grossMarginPct ?? 0}%)`}
-            />
+            {summary.canViewProfits !== false && (
+              <StatCard
+                title={t("reports.cogs")}
+                value={formatCurrency(summary.cogs ?? 0)}
+                icon={<BarChart3 className="size-4" />}
+                hint={`${t("reports.grossProfit")}: ${formatCurrency(summary.grossProfit ?? 0)} (${summary.grossMarginPct ?? 0}%)`}
+              />
+            )}
             <StatCard
               title={t("dashboard.expenses")}
               value={formatCurrency(summary.totalExpenses)}
               icon={<TrendingDown className="size-4" />}
+              trend={typeof data?.comparison?.expensesDeltaPct === "number" ? (data.comparison.expensesDeltaPct <= 0 ? "up" : "down") : "neutral"}
+              hint={
+                typeof data?.comparison?.expensesDeltaPct === "number"
+                  ? `${data.comparison.expensesDeltaPct >= 0 ? "+" : ""}${data.comparison.expensesDeltaPct}%`
+                  : undefined
+              }
             />
-            <StatCard
-              title={t("dashboard.profit")}
-              value={formatCurrency(summary.netProfit)}
-              icon={<Wallet className="size-4" />}
-              hint={`${t("reports.netMargin")}: ${summary.netMarginPct ?? 0}%`}
-              trend={summary.netProfit >= 0 ? "up" : "down"}
-            />
+            {summary.canViewProfits !== false && (
+              <StatCard
+                title={t("dashboard.profit")}
+                value={formatCurrency(summary.netProfit ?? 0)}
+                icon={<Wallet className="size-4" />}
+                hint={`${t("reports.netMargin")}: ${summary.netMarginPct ?? 0}%`}
+                trend={(summary.netProfit ?? 0) >= 0 ? "up" : "down"}
+              />
+            )}
           </div>
 
           {/* Trend chart + Payment methods */}
@@ -518,6 +533,82 @@ export default function ReportsPage() {
               </CardContent>
             </Card>
           )}
+          {/* Dead Stock & Branch Performance */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-base">
+                  {t("ai.deadStock")} ({data?.deadStockCount ?? 0})
+                </CardTitle>
+                <span className="text-xs font-semibold text-amber-600 tabular-nums" dir="ltr">
+                  {formatCurrency(data?.deadStockCapital ?? 0)}
+                </span>
+              </CardHeader>
+              <CardContent>
+                {(data?.deadStock?.length ?? 0) === 0 ? (
+                  <p className="text-xs text-muted-foreground">{t("common.noResults")}</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t("inventory.product")}</TableHead>
+                        <TableHead>{t("common.quantity")}</TableHead>
+                        <TableHead className="text-end">{t("inventory.value")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(data.deadStock as { id: string; sku: string; name: string; quantity: number; stockValue: number }[]).slice(0, 8).map((p) => (
+                        <TableRow key={p.id}>
+                          <TableCell className="text-xs font-medium">
+                            {p.name}
+                            <span className="block text-[10px] text-muted-foreground tabular-nums" dir="ltr">{p.sku}</span>
+                          </TableCell>
+                          <TableCell className="text-xs tabular-nums">{p.quantity}</TableCell>
+                          <TableCell className="text-end text-xs font-semibold tabular-nums" dir="ltr">
+                            {formatCurrency(p.stockValue)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">{t("saas.branches")}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {(data?.branchPerformance?.length ?? 0) === 0 ? (
+                  <p className="text-xs text-muted-foreground">{t("common.noResults")}</p>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t("repairs.branch")}</TableHead>
+                        <TableHead>{t("nav.sales")}</TableHead>
+                        <TableHead>{t("nav.repairs")}</TableHead>
+                        <TableHead className="text-end">{t("reports.totalRevenue")}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(data.branchPerformance as { branch: string; salesCount: number; repairsCount: number; revenue: number }[]).map((b) => (
+                        <TableRow key={b.branch}>
+                          <TableCell className="text-xs font-medium">{b.branch}</TableCell>
+                          <TableCell className="text-xs tabular-nums">{b.salesCount}</TableCell>
+                          <TableCell className="text-xs tabular-nums">{b.repairsCount}</TableCell>
+                          <TableCell className="text-end text-xs font-semibold tabular-nums" dir="ltr">
+                            {formatCurrency(b.revenue)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </CardContent>
+            </Card>
+          </div>
         </>
       ) : null}
 

@@ -5,10 +5,11 @@ import { MessageCircle, Pencil, Plus, Search, Trash2, Users, Wallet } from "luci
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CustomFieldsInputs, parseCustomValues } from "@/components/erp/custom-fields-inputs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input, Label, Textarea } from "@/components/ui/input";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { EmptyState, PageHeader, Skeleton } from "@/components/ui/misc";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -17,6 +18,14 @@ import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
+const CUSTOMER_SEGMENTS = ["REGULAR", "VIP", "WHOLESALE", "CORPORATE"] as const;
+const SEGMENT_LABELS: Record<string, string> = {
+  REGULAR: "عادي",
+  VIP: "VIP مميز",
+  WHOLESALE: "تاجر جملة",
+  CORPORATE: "شركة / مؤسسة",
+};
+
 interface CustomerRow {
   id: string;
   name: string;
@@ -24,7 +33,9 @@ interface CustomerRow {
   email?: string;
   address?: string;
   city?: string;
+  segment?: string;
   notes?: string;
+  customValuesJson?: string | null;
   createdAt: string;
   _count: { repairs: number; sales: number };
 }
@@ -40,7 +51,7 @@ interface DebtRow {
   unpaidSales: number;
 }
 
-const EMPTY = { name: "", phone: "", email: "", address: "", city: "", notes: "" };
+const EMPTY = { name: "", phone: "", email: "", address: "", city: "", segment: "REGULAR", notes: "" };
 
 export default function CustomersPage() {
   const { t } = useTranslation();
@@ -51,16 +62,18 @@ export default function CustomersPage() {
 
   const [tab, setTab] = useState("all");
   const [search, setSearch] = useState("");
+  const [segmentFilter, setSegmentFilter] = useState("");
   const [page, setPage] = useState(1);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setFormState] = useState(EMPTY);
+  const [customValues, setCustomValues] = useState<Record<string, string>>({});
 
   const { data, isLoading } = useQuery({
-    queryKey: ["customers", search, page],
+    queryKey: ["customers", search, segmentFilter, page],
     queryFn: async () => {
-      const params = new URLSearchParams({ search, page: String(page), limit: "20" });
+      const params = new URLSearchParams({ search, segment: segmentFilter, page: String(page), limit: "20" });
       const res = await fetch(`/api/customers?${params}`);
       if (!res.ok) throw new Error("failed");
       return res.json();
@@ -73,12 +86,13 @@ export default function CustomersPage() {
     enabled: tab === "debts",
   });
 
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setFormState((f) => ({ ...f, [k]: e.target.value }));
 
   function openCreate() {
     setEditingId(null);
     setFormState(EMPTY);
+    setCustomValues({});
     setDialogOpen(true);
   }
 
@@ -90,18 +104,26 @@ export default function CustomersPage() {
       email: c.email ?? "",
       address: c.address ?? "",
       city: c.city ?? "",
+      segment: c.segment ?? "REGULAR",
       notes: c.notes ?? "",
     });
+    setCustomValues(parseCustomValues(c.customValuesJson));
     setDialogOpen(true);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const url = editingId ? `/api/customers/${editingId}` : "/api/customers";
+    const nonEmptyCustom = Object.fromEntries(
+      Object.entries(customValues).filter(([, v]) => String(v ?? "").trim() !== ""),
+    );
     const res = await fetch(url, {
       method: editingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(form),
+      body: JSON.stringify({
+        ...form,
+        customValuesJson: Object.keys(nonEmptyCustom).length > 0 ? JSON.stringify(nonEmptyCustom) : null,
+      }),
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
@@ -112,6 +134,7 @@ export default function CustomersPage() {
     setDialogOpen(false);
     setEditingId(null);
     setFormState(EMPTY);
+    setCustomValues({});
     queryClient.invalidateQueries({ queryKey: ["customers"] });
   }
 
@@ -156,17 +179,32 @@ export default function CustomersPage() {
         </TabsList>
 
         <TabsContent value="all">
-          <div className="relative mb-4">
-            <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              placeholder={t("common.search")}
-              value={search}
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row">
+            <div className="relative flex-1">
+              <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder={t("common.search")}
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                className="ps-9"
+              />
+            </div>
+            <Select
+              value={segmentFilter}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setSegmentFilter(e.target.value);
                 setPage(1);
               }}
-              className="ps-9"
-            />
+              className="sm:w-44"
+            >
+              <option value="">{t("common.all")}</option>
+              {CUSTOMER_SEGMENTS.map((seg) => (
+                <option key={seg} value={seg}>{SEGMENT_LABELS[seg]}</option>
+              ))}
+            </Select>
           </div>
 
           {isLoading ? (
@@ -190,9 +228,16 @@ export default function CustomersPage() {
                   {customers.map((c) => (
                     <TableRow key={c.id}>
                       <TableCell>
-                        <Link href={`/customers/${c.id}`} className="font-medium text-primary hover:underline">
-                          {c.name}
-                        </Link>
+                        <div className="flex items-center gap-1.5">
+                          <Link href={`/customers/${c.id}`} className="font-medium text-primary hover:underline">
+                            {c.name}
+                          </Link>
+                          {c.segment && c.segment !== "REGULAR" && (
+                            <Badge variant={c.segment === "VIP" ? "success" : "info"} className="text-[10px]">
+                              {SEGMENT_LABELS[c.segment] ?? c.segment}
+                            </Badge>
+                          )}
+                        </div>
                         {c.email && <p className="text-xs text-muted-foreground">{c.email}</p>}
                       </TableCell>
                       <TableCell dir="ltr" className="text-start">{c.phone}</TableCell>
@@ -314,14 +359,25 @@ export default function CustomersPage() {
               <Input value={form.city} onChange={set("city")} />
             </div>
           </div>
-          <div className="space-y-1">
-            <Label>{t("common.address")}</Label>
-            <Input value={form.address} onChange={set("address")} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>{t("common.address")}</Label>
+              <Input value={form.address} onChange={set("address")} />
+            </div>
+            <div className="space-y-1">
+              <Label>تصنيف العميل / Segment</Label>
+              <Select value={form.segment} onChange={set("segment")}>
+                {CUSTOMER_SEGMENTS.map((seg) => (
+                  <option key={seg} value={seg}>{SEGMENT_LABELS[seg]}</option>
+                ))}
+              </Select>
+            </div>
           </div>
           <div className="space-y-1">
             <Label>{t("common.notes")}</Label>
             <Textarea value={form.notes} onChange={set("notes")} rows={2} />
           </div>
+          <CustomFieldsInputs entityType="customer" values={customValues} onChange={setCustomValues} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit">{editingId ? t("common.save") : t("common.create")}</Button>

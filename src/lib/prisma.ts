@@ -523,6 +523,8 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "AuditLog", "afterValue", "TEXT");
   ensureColumn(db, "TradeIn", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
   ensureColumn(db, "RepairService", "tenantId", "TEXT NOT NULL DEFAULT 'default-tenant'");
+  ensureColumn(db, "Customer", "segment", "TEXT NOT NULL DEFAULT 'REGULAR'");
+  ensureColumn(db, "Customer", "customValuesJson", "TEXT");
 
   // Ensure default tenant, default branch, default warehouse & default cash register exist
   const nowIso = new Date().toISOString();

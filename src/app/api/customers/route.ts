@@ -9,10 +9,12 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const search = searchParams.get("search") ?? "";
+  const segment = searchParams.get("segment") ?? "";
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const limit = Math.min(200, Math.max(1, Number(searchParams.get("limit")) || 20));
 
   const where: Record<string, unknown> = { tenantId: auth.tenantId };
+  if (segment) where.segment = segment;
   if (search) {
     where.OR = [
       { name: { contains: search } },
@@ -57,7 +59,9 @@ export async function POST(req: NextRequest) {
         email: parsed.data.email || null,
         address: parsed.data.address || null,
         city: parsed.data.city || null,
+        segment: parsed.data.segment ?? "REGULAR",
         notes: parsed.data.notes || null,
+        customValuesJson: parsed.data.customValuesJson || null,
       },
     });
     return ok({ customer }, 201);

@@ -257,3 +257,19 @@ Work Log:
 - Executive RBAC-Aware Dashboard Analytics (src/app/api/dashboard/stats/route.ts & src/app/(dashboard)/dashboard/page.tsx): Added previous-month revenue/expense comparison (revenueGrowthPct, expensesGrowthPct), treasuryLiquidity, customerReceivables, expiringBatchesCount, branchPerformance, employeePerformance, vertical-adaptive KPI switching when repairs module is disabled, and strict server-side profits.view / debts.view gating.
 - Expanded Global Search (src/app/api/search/route.ts): Added strictly tenant-isolated warehouses and cashRegisters search results.
 - Verification: Expanded src/__tests__/smart-erp.test.ts with Wave 2.2 E2E test; verified 127/127 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build (79 routes).
+---
+Task ID: v2.3-crm-segments-reports-deadstock-and-command-search
+Agent: Antigravity
+Task: CRM Customer Segments & Custom Fields, Reports Dead Stock & Period Comparison, Global Search ERP Results & i18n Polish
+
+Work Log:
+- i18n Polish: Added missing common.quantity key across ar.ts, fr.ts, and en.ts (0 raw translation keys remaining across all modules).
+- Reports & Executive Analytics (src/app/api/reports/summary/route.ts & src/app/(dashboard)/reports/page.tsx):
+  - Added equal-length preceding period comparison (comparison.revenueDeltaPct, comparison.expensesDeltaPct, comparison.prevSalesCount).
+  - Added Dead Stock capital analysis (deadStock, deadStockCount, deadStockCapital) and per-branch performance table (branchPerformance).
+  - Enforced server-side profits.view permission gating across COGS, Gross/Net Profit, and per-product margins.
+- CRM Customer Segments & Dynamic Custom Fields:
+  - Extended Customer model (prisma/schema.prisma + idempotent ensureColumn in src/lib/prisma.ts) with segment (REGULAR | VIP | WHOLESALE | CORPORATE) and customValuesJson.
+  - Updated /api/customers, /api/customers/[id], and /customers UI with segment filter, VIP/Wholesale/Corporate badges, segment selector, and CustomFieldsInputs (entityType="customer").
+- Global Command Search UI (src/components/layout/command-search.tsx): Added quick Treasury & AI shortcuts and live tenant-isolated Warehouses & Cash Registers result sections.
+- Verification: Expanded src/__tests__/smart-erp.test.ts (Test 8); verified 128/128 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build (79 routes).

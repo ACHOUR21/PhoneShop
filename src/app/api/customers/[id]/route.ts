@@ -85,7 +85,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return fail("Customer not found", 404);
     }
     const body = await req.json();
-    const allowed = ["name", "phone", "secondaryPhone", "email", "address", "city", "notes"] as const;
+    const allowed = ["name", "phone", "secondaryPhone", "email", "address", "city", "segment", "notes", "customValuesJson"] as const;
     const data: Record<string, unknown> = {};
     for (const key of allowed) {
       if (body[key] !== undefined) data[key] = body[key] === "" ? null : body[key];

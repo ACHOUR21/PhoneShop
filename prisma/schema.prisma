@@ -164,7 +164,9 @@ model Customer {
   email          String?
   address        String?
   city           String?
+  segment        String   @default("REGULAR") // REGULAR | VIP | WHOLESALE | CORPORATE
   notes          String?
+  customValuesJson String?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
