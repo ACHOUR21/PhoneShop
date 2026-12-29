@@ -3,6 +3,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { assertTenantOwnership } from "@/lib/tenant";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("sales.view");
@@ -35,6 +36,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const body = await req.json();
     const installmentId = String(body?.installmentId ?? "");
     const amount = Number(body?.amount) || 0;
+    const paymentMethod = typeof body?.paymentMethod === "string" ? body.paymentMethod : "cash";
     if (!installmentId || amount <= 0) {
       return fail("يرجى تحديد القسط ومبلغ الدفع", 422);
     }
@@ -63,6 +65,18 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       const updatedSale = await tx.sale.update({
         where: { id },
         data: { amountPaid: nextSalePaid, status: nextSaleStatus },
+      });
+
+      await recordCashLedgerMovement(tx, {
+        tenantId: auth.tenantId,
+        branchName: sale.branch || "Main",
+        type: "SALE",
+        direction: "IN",
+        amount: delta,
+        paymentMethod,
+        reference: `${sale.invoiceNumber}-P${inst.installmentNo}`,
+        notes: `Installment #${inst.installmentNo} (${sale.invoiceNumber})`,
+        userId: auth.userId,
       });
 
       return { installment: updatedInst, sale: updatedSale, paidDelta: delta };

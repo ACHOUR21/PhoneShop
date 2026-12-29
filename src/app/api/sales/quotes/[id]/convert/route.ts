@@ -4,6 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { getSetting } from "@/lib/settings";
 import { assertTenantOwnership } from "@/lib/tenant";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 import { generateTicketNumber } from "@/lib/utils";
 
 interface QuoteItem {
@@ -151,6 +152,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const updatedQuote = await tx.salesQuote.update({
         where: { id: quote.id },
         data: { status: "CONVERTED", convertedSaleId: sale.id },
+      });
+
+      await recordCashLedgerMovement(tx, {
+        tenantId: auth.tenantId,
+        branchName: quote.branch || "Main",
+        type: "SALE",
+        direction: "IN",
+        amount: Math.min(actualPaid, total),
+        paymentMethod,
+        reference: invoiceNumber,
+        notes: `Quote ${quote.quoteNumber} → ${invoiceNumber}`,
+        userId: auth.userId,
+        shiftId: openShift?.id ?? null,
       });
 
       return { sale, quote: updatedQuote };

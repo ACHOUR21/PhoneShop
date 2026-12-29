@@ -305,3 +305,20 @@ Work Log:
 - Executive Printable P&L & Debts PDF Report:
   - Built ExecutiveReportDialog (src/components/erp/executive-report-dialog.tsx) mounted in /reports generating a formal PDF-ready financial statement covering P&L (sales, repairs, COGS, gross/net profit & margins with AR/FR amount-in-words), payment & expense breakdowns, branch performance, dead stock capital, and live customer receivables from /api/debts — strictly honoring profits.view and debts.view RBAC permissions.
 - Verification: Expanded src/__tests__/smart-erp.test.ts (Test 10) covering expired/expiring/healthy batch classification, at-risk capital valuation, status filtering, and zero-leak cross-tenant isolation; verified 130/130 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
+---
+Task ID: v2.6-auto-treasury-erp-backup-cron-and-ai-intents
+Agent: Antigravity
+Task: Live Automatic Treasury Cash Ledger Sync, Full Smart ERP Backup/Restore Parity, Automated Installment/Batch/Quote Cron & AI Assistant Expansion
+
+Work Log:
+- Automatic Live Treasury Cash Ledger Sync (src/lib/treasury-sync.ts):
+  - Created shared atomic recordCashLedgerMovement(tx, ...) helper updating the tenant's active POS CashRegister and appending immutable CashTransaction entries inside the caller's database transaction strictly for physical cash flows (leaving non-cash card/transfer methods untouched).
+  - Wired live cash ledger sync across POST /api/sales, POST /api/sales/quotes/[id]/convert, PATCH /api/sales/[id]/installments, POST /api/repairs/[id]/payment, POST /api/expenses, and POST /api/suppliers/[id]/payments.
+- Full Smart ERP Backup & Restore Parity (src/app/api/backup/route.ts):
+  - Extended GET /api/backup (preserving version 0.4.0 / schemaVersion 5 with additive erpSchemaVersion: 2) to export all 12 Smart ERP tables strictly scoped to tenantId (warehouses, productVariants, productBatches, saleInstallments, saleReturns, salesQuotes, cashRegisters, cashTransactions, supplierReturns, customRoles, customFieldDefinitions, tenantModules).
+  - Upgraded POST /api/backup to idempotently restore warehouses, customRoles, customFieldDefinitions, and ERP entity fields (Customer.segment, Supplier.rating, Product.unit/wholesalePrice, customValuesJson).
+- Automated ERP Cron Maintenance (src/app/api/cron/maintenance/route.ts):
+  - Added automatic expiration of overdue SalesQuotes (DRAFT/SENT -> EXPIRED), automatic marking of past-due SaleInstallments (PENDING/PARTIAL -> OVERDUE), and 24h-deduplicated notifications per tenant for overdue installments and expiring/expired ProductBatches.
+- AI Business Assistant Expansion (src/lib/ai-analyst.ts & src/app/(dashboard)/ai-assistant/page.tsx):
+  - Added 3 new RBAC-gated, DB-backed intents in AR/FR/EN: expiring_batches (inventory.view), overdue_installments (debts.view), and open_quotes (sales.view), plus matching quick prompt chips in /ai-assistant.
+- Verification: Expanded src/__tests__/smart-erp.test.ts (Test 11) + updated live liquidity checks; verified 131/131 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.

@@ -3,6 +3,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { prisma } from "@/lib/prisma";
 import { getSetting } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 import { generateTicketNumber } from "@/lib/utils";
 import { calculateSaleTotals, saleSchema } from "@/lib/validators";
 
@@ -231,6 +232,19 @@ export async function POST(req: NextRequest) {
           }
         }
       }
+
+      await recordCashLedgerMovement(tx, {
+        tenantId: auth.tenantId,
+        branchName: branch,
+        type: "SALE",
+        direction: "IN",
+        amount: Math.min(actualPaid, total),
+        paymentMethod,
+        reference: invoiceNumber,
+        notes: notes || `POS Sale ${invoiceNumber}`,
+        userId: auth.userId,
+        shiftId: openShift?.id ?? null,
+      });
 
       return created;
     });

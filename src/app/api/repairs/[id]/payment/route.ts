@@ -7,6 +7,7 @@ import { assertBranchAccess, calculateRepairPricing } from "@/lib/repair-lifecyc
 import { getShopSettings } from "@/lib/settings";
 import { broadcast } from "@/lib/sse";
 import { assertTenantOwnership } from "@/lib/tenant";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 import { generateTicketNumber } from "@/lib/utils";
 import { repairPaymentSchema } from "@/lib/validators";
 
@@ -72,6 +73,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             },
           },
         },
+      });
+
+      await recordCashLedgerMovement(tx, {
+        tenantId: auth.tenantId,
+        branchName: repair.branch,
+        type: "REPAIR",
+        direction: "IN",
+        amount,
+        paymentMethod,
+        reference: referenceNumber,
+        notes: `${repair.ticketNumber} (${repair.brand} ${repair.model})${note ? ` — ${note}` : ""}`,
+        userId: auth.userId,
       });
 
       return { updated: updatedRepair, payment: createdPayment, pricing: nextPricing };

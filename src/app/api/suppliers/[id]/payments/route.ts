@@ -6,6 +6,7 @@ import { PAYMENT_METHODS } from "@/lib/constants";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
 import { assertTenantOwnership } from "@/lib/tenant";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 
 const paymentSchema = z.object({
   amount: z.coerce.number().min(0.01, "Amount must be greater than 0"),
@@ -73,6 +74,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       const updatedSupplier = await tx.supplier.update({
         where: { id },
         data: { balance: Math.max(0, Number(supplier.balance ?? 0) - amount) },
+      });
+      await recordCashLedgerMovement(tx, {
+        tenantId: auth.tenantId,
+        type: "SUPPLIER",
+        direction: "OUT",
+        amount,
+        paymentMethod,
+        reference: reference || `SUP-${payment.id.slice(-6).toUpperCase()}`,
+        notes: `${supplier.name}${notes ? ` — ${notes}` : ""}`,
+        userId: auth.userId,
       });
       return { payment, supplier: updatedSupplier };
     });

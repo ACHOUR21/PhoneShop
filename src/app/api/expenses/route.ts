@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 import { expenseSchema } from "@/lib/validators";
 
 export async function GET(req: NextRequest) {
@@ -76,17 +77,30 @@ export async function POST(req: NextRequest) {
     const parsed = expenseSchema.safeParse(body);
     if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid input", 422);
 
-    const expense = await prisma.expense.create({
-      data: {
+    const expense = await prisma.$transaction(async (tx) => {
+      const created = await tx.expense.create({
+        data: {
+          tenantId: auth.tenantId,
+          title: parsed.data.title,
+          category: parsed.data.category,
+          amount: parsed.data.amount,
+          date: parsed.data.date ? new Date(parsed.data.date) : new Date(),
+          paidBy: parsed.data.paidBy || null,
+          notes: parsed.data.notes || null,
+          createdById: auth.userId,
+        },
+      });
+      await recordCashLedgerMovement(tx, {
         tenantId: auth.tenantId,
-        title: parsed.data.title,
-        category: parsed.data.category,
+        type: "EXPENSE",
+        direction: "OUT",
         amount: parsed.data.amount,
-        date: parsed.data.date ? new Date(parsed.data.date) : new Date(),
-        paidBy: parsed.data.paidBy || null,
-        notes: parsed.data.notes || null,
-        createdById: auth.userId,
-      },
+        paymentMethod: "cash",
+        reference: `EXP-${created.id.slice(-6).toUpperCase()}`,
+        notes: `${parsed.data.title}${parsed.data.notes ? ` — ${parsed.data.notes}` : ""}`,
+        userId: auth.userId,
+      });
+      return created;
     });
     return ok({ expense }, 201);
   } catch (e) {

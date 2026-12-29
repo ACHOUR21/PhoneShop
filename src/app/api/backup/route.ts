@@ -51,8 +51,11 @@ export async function GET() {
 
   const [
     supplierPayments,
+    supplierReturns,
     serializedItems,
     stockMovements,
+    productVariants,
+    productBatches,
     repairParts,
     repairPhotos,
     repairHistory,
@@ -63,11 +66,23 @@ export async function GET() {
     repairPayments,
     repairWarranties,
     saleItems,
+    saleInstallments,
+    saleReturns,
+    salesQuotes,
     purchaseItems,
+    warehouses,
+    cashRegisters,
+    cashTransactions,
+    customRoles,
+    customFieldDefinitions,
+    tenantModules,
   ] = await Promise.all([
     supplierIds.length ? prisma.supplierPayment.findMany({ where: { supplierId: { in: supplierIds } } }) : Promise.resolve([]),
+    prisma.supplierReturn.findMany({ where: { tenantId } }),
     productIds.length ? prisma.serializedItem.findMany({ where: { productId: { in: productIds } } }) : Promise.resolve([]),
     productIds.length ? prisma.stockMovement.findMany({ where: { productId: { in: productIds } } }) : Promise.resolve([]),
+    prisma.productVariant.findMany({ where: { tenantId } }),
+    prisma.productBatch.findMany({ where: { tenantId } }),
     repairIds.length ? prisma.repairPart.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
     repairIds.length ? prisma.repairPhoto.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
     repairIds.length ? prisma.repairStatusHistory.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
@@ -78,7 +93,16 @@ export async function GET() {
     repairIds.length ? prisma.repairPayment.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
     repairIds.length ? prisma.repairWarranty.findMany({ where: { repairId: { in: repairIds } } }) : Promise.resolve([]),
     saleIds.length ? prisma.saleItem.findMany({ where: { saleId: { in: saleIds } } }) : Promise.resolve([]),
+    prisma.saleInstallment.findMany({ where: { tenantId } }),
+    prisma.saleReturn.findMany({ where: { tenantId } }),
+    prisma.salesQuote.findMany({ where: { tenantId } }),
     poIds.length ? prisma.purchaseItem.findMany({ where: { poId: { in: poIds } } }) : Promise.resolve([]),
+    prisma.warehouse.findMany({ where: { tenantId } }),
+    prisma.cashRegister.findMany({ where: { tenantId } }),
+    prisma.cashTransaction.findMany({ where: { tenantId }, take: 5000, orderBy: { createdAt: "desc" } }),
+    prisma.customRole.findMany({ where: { tenantId } }),
+    prisma.customFieldDefinition.findMany({ where: { tenantId } }),
+    prisma.tenantModule.findMany({ where: { tenantId } }),
   ]);
 
   await logAudit({
@@ -93,6 +117,7 @@ export async function GET() {
     app: "PhoneShop Pro",
     version: "0.4.0",
     schemaVersion: 5,
+    erpSchemaVersion: 2,
     tenantId,
     data: {
       settings,
@@ -100,9 +125,13 @@ export async function GET() {
       customers,
       suppliers,
       supplierPayments,
+      supplierReturns,
       products,
       serializedItems,
       stockMovements,
+      productVariants,
+      productBatches,
+      warehouses,
       tradeIns,
       repairServices,
       repairs,
@@ -117,10 +146,18 @@ export async function GET() {
       repairWarranties,
       sales,
       saleItems,
+      saleInstallments,
+      saleReturns,
+      salesQuotes,
       purchaseOrders,
       purchaseItems,
       expenses,
       cashShifts,
+      cashRegisters,
+      cashTransactions,
+      customRoles,
+      customFieldDefinitions,
+      tenantModules,
       auditLogs,
     },
   };
@@ -153,6 +190,9 @@ export async function POST(req: NextRequest) {
       customers: 0,
       suppliers: 0,
       products: 0,
+      warehouses: 0,
+      customRoles: 0,
+      customFields: 0,
       repairServices: 0,
       expenses: 0,
       tradeIns: 0,
@@ -171,8 +211,70 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      if (Array.isArray(data.warehouses)) {
+        for (const w of data.warehouses as { name?: string; code?: string; branchName?: string; isDefault?: boolean; active?: boolean }[]) {
+          if (!w?.name || !w?.code) continue;
+          const existing = await tx.warehouse.findFirst({ where: { tenantId, code: String(w.code) } });
+          if (!existing) {
+            await tx.warehouse.create({
+              data: {
+                tenantId,
+                name: String(w.name),
+                code: String(w.code),
+                branchName: String(w.branchName || "Main"),
+                isDefault: Boolean(w.isDefault),
+                active: w.active !== false,
+              },
+            });
+            restored.warehouses += 1;
+          }
+        }
+      }
+
+      if (Array.isArray(data.customRoles)) {
+        for (const r of data.customRoles as { name?: string; description?: string | null; permissionsJson?: string }[]) {
+          if (!r?.name) continue;
+          const existing = await tx.customRole.findFirst({ where: { tenantId, name: String(r.name) } });
+          if (!existing) {
+            await tx.customRole.create({
+              data: {
+                tenantId,
+                name: String(r.name),
+                description: r.description ?? null,
+                permissionsJson: typeof r.permissionsJson === "string" ? r.permissionsJson : "[]",
+              },
+            });
+            restored.customRoles += 1;
+          }
+        }
+      }
+
+      if (Array.isArray(data.customFieldDefinitions)) {
+        for (const cf of data.customFieldDefinitions as { entityType?: string; fieldKey?: string; label?: string; fieldType?: string; optionsJson?: string | null; required?: boolean; active?: boolean }[]) {
+          if (!cf?.entityType || !cf?.fieldKey || !cf?.label) continue;
+          const existing = await tx.customFieldDefinition.findFirst({
+            where: { tenantId, entityType: String(cf.entityType), fieldKey: String(cf.fieldKey) },
+          });
+          if (!existing) {
+            await tx.customFieldDefinition.create({
+              data: {
+                tenantId,
+                entityType: String(cf.entityType),
+                fieldKey: String(cf.fieldKey),
+                label: String(cf.label),
+                fieldType: String(cf.fieldType || "text"),
+                optionsJson: cf.optionsJson ?? null,
+                required: Boolean(cf.required),
+                active: cf.active !== false,
+              },
+            });
+            restored.customFields += 1;
+          }
+        }
+      }
+
       if (Array.isArray(data.customers)) {
-        for (const c of data.customers as { name?: string; phone?: string; secondaryPhone?: string | null; email?: string | null; address?: string | null; city?: string | null; notes?: string | null }[]) {
+        for (const c of data.customers as { name?: string; phone?: string; secondaryPhone?: string | null; email?: string | null; address?: string | null; city?: string | null; notes?: string | null; segment?: string; customValuesJson?: string | null }[]) {
           if (!c?.name || !c?.phone) continue;
           const existing = await tx.customer.findUnique({ where: { phone: String(c.phone) } });
           if (existing) {
@@ -186,6 +288,8 @@ export async function POST(req: NextRequest) {
                 address: c.address ?? null,
                 city: c.city ?? null,
                 notes: c.notes ?? null,
+                segment: c.segment || existing.segment || "REGULAR",
+                customValuesJson: c.customValuesJson ?? existing.customValuesJson ?? null,
               },
             });
           } else {
@@ -199,6 +303,8 @@ export async function POST(req: NextRequest) {
                 address: c.address ?? null,
                 city: c.city ?? null,
                 notes: c.notes ?? null,
+                segment: c.segment || "REGULAR",
+                customValuesJson: c.customValuesJson ?? null,
               },
             });
           }
@@ -207,11 +313,12 @@ export async function POST(req: NextRequest) {
       }
 
       if (Array.isArray(data.suppliers)) {
-        for (const sp of data.suppliers as { id?: string; name?: string; phone?: string | null; email?: string | null; address?: string | null; city?: string | null; notes?: string | null; balance?: number }[]) {
+        for (const sp of data.suppliers as { id?: string; name?: string; phone?: string | null; email?: string | null; address?: string | null; city?: string | null; notes?: string | null; balance?: number; rating?: number }[]) {
           if (!sp?.name) continue;
           const existing = sp.id
             ? await tx.supplier.findUnique({ where: { id: sp.id } })
             : await tx.supplier.findFirst({ where: { tenantId, name: String(sp.name) } });
+          const rating = sp.rating !== undefined ? Math.min(5, Math.max(1, Math.round(Number(sp.rating)))) : 5;
           if (existing) {
             if (!assertTenantOwnership(existing.tenantId, tenantId)) continue;
             await tx.supplier.update({
@@ -224,6 +331,7 @@ export async function POST(req: NextRequest) {
                 city: sp.city ?? null,
                 notes: sp.notes ?? null,
                 balance: Number(sp.balance) || 0,
+                rating,
               },
             });
           } else {
@@ -237,6 +345,7 @@ export async function POST(req: NextRequest) {
                 city: sp.city ?? null,
                 notes: sp.notes ?? null,
                 balance: Number(sp.balance) || 0,
+                rating,
               },
             });
           }
@@ -245,7 +354,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (Array.isArray(data.products)) {
-        for (const p of data.products as { sku?: string; name?: string; category?: string; brand?: string | null; description?: string | null; costPrice?: number; sellPrice?: number; quantity?: number; minQuantity?: number }[]) {
+        for (const p of data.products as { sku?: string; name?: string; category?: string; brand?: string | null; description?: string | null; unit?: string; costPrice?: number; sellPrice?: number; wholesalePrice?: number; quantity?: number; minQuantity?: number; customValuesJson?: string | null }[]) {
           if (!p?.sku || !p?.name) continue;
           const existing = await tx.product.findUnique({ where: { sku: String(p.sku) } });
           if (existing) {
@@ -257,10 +366,13 @@ export async function POST(req: NextRequest) {
                 category: String(p.category || "general"),
                 brand: p.brand ?? null,
                 description: p.description ?? null,
+                unit: p.unit || existing.unit || "piece",
                 costPrice: Number(p.costPrice) || 0,
                 sellPrice: Number(p.sellPrice) || 0,
+                wholesalePrice: Number(p.wholesalePrice) || 0,
                 quantity: Math.max(0, Math.floor(Number(p.quantity) || 0)),
                 minQuantity: Math.max(0, Math.floor(Number(p.minQuantity) || 5)),
+                customValuesJson: p.customValuesJson ?? existing.customValuesJson ?? null,
               },
             });
           } else {
@@ -272,10 +384,13 @@ export async function POST(req: NextRequest) {
                 category: String(p.category || "general"),
                 brand: p.brand ?? null,
                 description: p.description ?? null,
+                unit: p.unit || "piece",
                 costPrice: Number(p.costPrice) || 0,
                 sellPrice: Number(p.sellPrice) || 0,
+                wholesalePrice: Number(p.wholesalePrice) || 0,
                 quantity: Math.max(0, Math.floor(Number(p.quantity) || 0)),
                 minQuantity: Math.max(0, Math.floor(Number(p.minQuantity) || 5)),
+                customValuesJson: p.customValuesJson ?? null,
               },
             });
           }

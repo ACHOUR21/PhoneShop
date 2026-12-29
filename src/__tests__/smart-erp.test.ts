@@ -59,6 +59,10 @@ let salesQuotesGET: typeof import("@/app/api/sales/quotes/route").GET;
 let salesQuotesPOST: typeof import("@/app/api/sales/quotes/route").POST;
 let salesQuoteConvertPOST: typeof import("@/app/api/sales/quotes/[id]/convert/route").POST;
 let batchesExpiringGET: typeof import("@/app/api/products/batches/expiring/route").GET;
+let expensesPOST: typeof import("@/app/api/expenses/route").POST;
+let supplierPaymentsPOST: typeof import("@/app/api/suppliers/[id]/payments/route").POST;
+let backupGET: typeof import("@/app/api/backup/route").GET;
+let cronMaintenancePOST: typeof import("@/app/api/cron/maintenance/route").POST;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -125,6 +129,10 @@ beforeAll(async () => {
   salesQuotesPOST = sqRoute.POST;
   salesQuoteConvertPOST = (await import("@/app/api/sales/quotes/[id]/convert/route")).POST;
   batchesExpiringGET = (await import("@/app/api/products/batches/expiring/route")).GET;
+  expensesPOST = (await import("@/app/api/expenses/route")).POST;
+  supplierPaymentsPOST = (await import("@/app/api/suppliers/[id]/payments/route")).POST;
+  backupGET = (await import("@/app/api/backup/route")).GET;
+  cronMaintenancePOST = (await import("@/app/api/cron/maintenance/route")).POST;
 });
 
 afterAll(async () => {
@@ -610,7 +618,8 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     // Verify Owner sees strict 3-way separation: Billed Sales vs Cashflow vs Accounting Net Profit
     const afterTr = await (await treasuryGET()).json();
     expect(afterTr.summary.canViewProfits).toBe(true);
-    expect(afterTr.summary.totalLiquidity).toBe(60000);
+    // 50,000 safe + 10,000 deposit + 1,680 cash collected from Test 4 sales/installments = 61,680
+    expect(afterTr.summary.totalLiquidity).toBe(61680);
     expect(afterTr.summary.totalBilledRevenue).toBeGreaterThan(0);
     expect(typeof afterTr.summary.accountingNetProfit).toBe("number");
     // Billed revenue (800 + 1280 = 2080) must differ from cashflow & net accounting profit
@@ -713,7 +722,8 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     expect(ownerDash.canViewDebts).toBe(true);
     expect(typeof ownerDash.profit).toBe("number");
     expect(typeof ownerDash.revenueGrowthPct).toBe("number");
-    expect(ownerDash.treasuryLiquidity).toBe(60000);
+    // 61,680 + 1,900 cash dine-in sale = 63,580
+    expect(ownerDash.treasuryLiquidity).toBe(63580);
     expect(ownerDash.expiringBatchesCount).toBeGreaterThanOrEqual(1);
     expect(ownerDash.branchPerformance.length).toBeGreaterThanOrEqual(1);
     expect(ownerDash.employeePerformance.length).toBeGreaterThanOrEqual(1);
@@ -1016,5 +1026,145 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     ).json();
     expect(crossBatches.data.length).toBe(0);
     expect(crossBatches.summary.totalBatches).toBe(0);
+  });
+
+  it("11. Wave 2.6: Live Auto-Treasury Cash Sync, ERP Backup Parity, Cron Installment/Batch/Quote Automation & AI New Intents", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // 1. Live Auto-Treasury Cash Ledger Sync: Cash Expense (-500) & Cash Supplier Payment (-1500), non-cash card (0 delta)
+    const beforeTr = await (await treasuryGET()).json();
+    const startLiq = beforeTr.summary.totalLiquidity;
+
+    const expRes = await expensesPOST(
+      jsonReq("http://localhost/api/expenses", "POST", {
+        title: "فاتورة الكهرباء",
+        category: "utilities",
+        amount: 500,
+      }),
+    );
+    expect(expRes.status).toBe(201);
+
+    const supRow = await prisma.supplier.findFirst({ where: { tenantId: groceryTenantId } });
+    expect(supRow).toBeTruthy();
+
+    // Cash supplier payment deducts 1500 from POS register
+    const supPayCash = await supplierPaymentsPOST(
+      jsonReq(`http://localhost/api/suppliers/${supRow!.id}/payments`, "POST", {
+        amount: 1500,
+        paymentMethod: "cash",
+        notes: "دفعة نقدية",
+      }),
+      { params: Promise.resolve({ id: supRow!.id }) },
+    );
+    expect(supPayCash.status).toBe(201);
+
+    // Non-cash card supplier payment MUST NOT alter POS cash register balance
+    const supPayCard = await supplierPaymentsPOST(
+      jsonReq(`http://localhost/api/suppliers/${supRow!.id}/payments`, "POST", {
+        amount: 700,
+        paymentMethod: "card",
+        notes: "تحويل بنكي",
+      }),
+      { params: Promise.resolve({ id: supRow!.id }) },
+    );
+    expect(supPayCard.status).toBe(201);
+
+    const afterTr = await (await treasuryGET()).json();
+    expect(afterTr.summary.totalLiquidity).toBe(startLiq - 2000);
+    expect(afterTr.transactions.some((tx: { type: string; direction: string }) => tx.type === "EXPENSE" && tx.direction === "OUT")).toBe(true);
+    expect(afterTr.transactions.some((tx: { type: string; direction: string }) => tx.type === "SUPPLIER" && tx.direction === "OUT")).toBe(true);
+
+    // 2. Full Smart ERP Backup Export Parity (strictly tenant-isolated, erpSchemaVersion: 2)
+    const bkpRes = await backupGET();
+    expect(bkpRes.status).toBe(200);
+    const bkpJson = await bkpRes.json();
+    expect(bkpJson.version).toBe("0.4.0");
+    expect(bkpJson.schemaVersion).toBe(5);
+    expect(bkpJson.erpSchemaVersion).toBe(2);
+    expect(bkpJson.data.warehouses.length).toBeGreaterThanOrEqual(2);
+    expect(bkpJson.data.productBatches.length).toBeGreaterThanOrEqual(3);
+    expect(bkpJson.data.saleInstallments.length).toBeGreaterThanOrEqual(3);
+    expect(bkpJson.data.salesQuotes.length).toBeGreaterThanOrEqual(1);
+    expect(bkpJson.data.cashRegisters.length).toBeGreaterThanOrEqual(2);
+    expect(bkpJson.data.cashTransactions.length).toBeGreaterThanOrEqual(5);
+    expect(bkpJson.data.supplierReturns.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Seed 1 overdue installment + 1 open quote + 1 expired sales quote, then run Cron Maintenance
+    const pastDate = new Date(Date.now() - 3 * 86_400_000);
+    const pendingInst = await prisma.saleInstallment.findFirst({
+      where: { saleId: installmentSaleId, status: "PENDING" },
+    });
+    expect(pendingInst).toBeTruthy();
+    await prisma.saleInstallment.update({ where: { id: pendingInst!.id }, data: { dueDate: pastDate } });
+
+    // Create 1 open quote (valid 15d) & 1 already-expired quote
+    const openQuoteRes = await salesQuotesPOST(
+      jsonReq("http://localhost/api/sales/quotes", "POST", {
+        customerId: groceryCustomerId,
+        saleType: "RETAIL",
+        items: [{ name: "سلة رمضان عائلية", quantity: 2, unitPrice: 4500 }],
+      }),
+    );
+    expect(openQuoteRes.status).toBe(201);
+
+    const expiredQuote = await prisma.salesQuote.create({
+      data: {
+        tenantId: groceryTenantId,
+        quoteNumber: "QUO-OLD-EXP-01",
+        itemsJson: JSON.stringify([{ name: "عرض منتهي", quantity: 1, unitPrice: 1000 }]),
+        subtotal: 1000,
+        total: 1000,
+        validUntil: pastDate,
+        status: "DRAFT",
+      },
+    });
+
+    process.env.CRON_SECRET = "wave26-cron-test-secret";
+    const cronRes = await cronMaintenancePOST(
+      new NextRequest("http://localhost/api/cron/maintenance", {
+        method: "POST",
+        headers: { Authorization: "Bearer wave26-cron-test-secret" },
+      }),
+    );
+    expect(cronRes.status).toBe(200);
+    const cronJson = await cronRes.json();
+    expect(cronJson.summary.expiredSalesQuotes).toBeGreaterThanOrEqual(1);
+    expect(cronJson.summary.overdueInstallments).toBeGreaterThanOrEqual(1);
+    expect(cronJson.summary.expiringBatchesAlerted).toBeGreaterThanOrEqual(1);
+
+    expect((await prisma.salesQuote.findUnique({ where: { id: expiredQuote.id } }))?.status).toBe("EXPIRED");
+    expect((await prisma.saleInstallment.findUnique({ where: { id: pendingInst!.id } }))?.status).toBe("OVERDUE");
+
+    // 4. AI Analyst New Intents (expiring_batches, overdue_installments, open_quotes) + RBAC check
+    const aiBatch = await (
+      await aiAskPOST(jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "ما هي الدفعات المنتهية أو القريبة من انتهاء الصلاحية؟" }))
+    ).json();
+    expect(aiBatch.result.intent).toBe("expiring_batches");
+    expect(aiBatch.result.rows.length).toBeGreaterThanOrEqual(2);
+
+    const aiInst = await (
+      await aiAskPOST(jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "ما هي الأقساط المتأخرة والمستحقة؟" }))
+    ).json();
+    expect(aiInst.result.intent).toBe("overdue_installments");
+    expect(aiInst.result.rows.length).toBeGreaterThanOrEqual(1);
+
+    const aiQuotes = await (
+      await aiAskPOST(jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "كم قيمة عروض الأسعار المفتوحة حالياً؟" }))
+    ).json();
+    expect(aiQuotes.result.intent).toBe("open_quotes");
+    expect(aiQuotes.result.rows.length).toBeGreaterThanOrEqual(1);
+    expect(JSON.stringify(aiQuotes.result)).toContain("9,000");
+
+    // Limited Cashier Sami (no debts.view) MUST be denied overdue_installments!
+    mockSession.current = {
+      user: { id: limitedCashierId, email: "sami@freshmart.dz", role: "CASHIER", name: "Sami", tenantId: groceryTenantId },
+    };
+    const samiInstDeny = await (
+      await aiAskPOST(jsonReq("http://localhost/api/ai/ask", "POST", { prompt: "ما هي الأقساط المتأخرة؟" }))
+    ).json();
+    expect(samiInstDeny.result.denied).toBe(true);
+    expect(samiInstDeny.result.requiredPermission).toBe("debts.view");
   });
 });

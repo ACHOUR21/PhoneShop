@@ -15,6 +15,9 @@ export type AiIntent =
   | "customer_debts"
   | "financial_summary"
   | "anomalies"
+  | "expiring_batches"
+  | "overdue_installments"
+  | "open_quotes"
   | "executive_overview";
 
 export interface AiAnalysisResult {
@@ -29,6 +32,15 @@ export interface AiAnalysisResult {
 
 export function detectAiIntent(prompt: string): AiIntent {
   const q = prompt.toLowerCase();
+  if (/(عروض.*سعر|عروض.*الأسعار|عرض.*سعر|فاتورة.*شكلية|devis|proforma|open.*quote|sales.*quote)/.test(q)) {
+    return "open_quotes";
+  }
+  if (/(أقساط|قسط|échéance|installment)/.test(q)) {
+    return "overdue_installments";
+  }
+  if (/(دفعات|دفعة|انتهاء.*صلاحية|صلاحية.*مخزون|lots?.*expir|batch.*expir)/.test(q)) {
+    return "expiring_batches";
+  }
   if (/(ربح|profit|rentab|marge|أكثر.*ربح|top.*product|أفضل.*منتج)/.test(q)) {
     if (/(وضع|ملخص|مصاريف|summary|expense|bilan|résumé|financ)/.test(q)) return "financial_summary";
     return "top_profitable_products";
@@ -39,7 +51,7 @@ export function detectAiIntent(prompt: string): AiIntent {
   if (/(راكد|dead.*stock|dormant|لم.*يبع|slow.*mov)/.test(q)) {
     return "dead_stock";
   }
-  if (/(دين|ديون|مستحق|عملاء|debt|créance|receivable|credit|تقسيط|installment)/.test(q)) {
+  if (/(دين|ديون|مستحق|عملاء|debt|créance|receivable|credit)/.test(q)) {
     return "customer_debts";
   }
   if (/(مالي|مصاريف|تدفق|خزينة|سيولة|financ|cashflow|trésorerie|expense|bilan)/.test(q)) {
@@ -395,6 +407,146 @@ export async function runErpAiQuery(opts: {
       ],
       columns: ["النوع", "العنصر", "التفاصيل"],
       rows,
+    };
+  }
+
+  if (intent === "expiring_batches") {
+    if (!can("inventory.view")) {
+      return {
+        intent,
+        denied: true,
+        requiredPermission: "inventory.view",
+        answer: "عذرًا، لا تملك صلاحية الاطلاع على المخزون (`inventory.view`).",
+        metrics: [],
+      };
+    }
+    const soon = new Date(now.getTime() + 30 * 86_400_000);
+    const batches = await prisma.productBatch.findMany({
+      where: { tenantId, quantity: { gt: 0 }, expiryDate: { lte: soon } },
+      include: { product: { select: { name: true, sku: true } } },
+      orderBy: { expiryDate: "asc" },
+      take: 25,
+    });
+    let expiredCount = 0;
+    let atRiskValue = 0;
+    const rows = batches.map((b) => {
+      const expDate = b.expiryDate ? new Date(b.expiryDate) : null;
+      const isExpired = expDate ? expDate.getTime() < now.getTime() : false;
+      if (isExpired) expiredCount += 1;
+      const val = (Number(b.quantity) || 0) * (Number(b.unitCost) || 0);
+      atRiskValue += val;
+      return [
+        b.product?.name ?? b.batchNumber,
+        b.batchNumber,
+        expDate ? expDate.toISOString().slice(0, 10) : "—",
+        isExpired ? "منتهية الصلاحية" : "قريبة الانتهاء",
+        b.quantity,
+        fmt(val),
+      ];
+    });
+    return {
+      intent,
+      answer:
+        batches.length > 0
+          ? `يوجد ${batches.length} دفعة معرضة للخطر خلال 30 يومًا (منها ${expiredCount} منتهية الصلاحية) بقيمة مالية إجمالية ${fmt(atRiskValue)}.`
+          : "ممتاز — لا توجد دفعات منتهية أو قريبة من انتهاء الصلاحية خلال 30 يومًا.",
+      metrics: [
+        { label: "الدفعات المعرضة للخطر", value: String(batches.length) },
+        { label: "دفعات منتهية", value: String(expiredCount) },
+        { label: "القيمة المعرضة للخطر", value: fmt(atRiskValue) },
+      ],
+      columns: ["المنتج", "رقم الدفعة", "تاريخ الصلاحية", "الحالة", "الكمية", "القيمة"],
+      rows,
+    };
+  }
+
+  if (intent === "overdue_installments") {
+    if (!can("debts.view")) {
+      return {
+        intent,
+        denied: true,
+        requiredPermission: "debts.view",
+        answer: "عذرًا، متابعة الأقساط المتأخرة تتطلب صلاحية `debts.view`.",
+        metrics: [],
+      };
+    }
+    const openInstallments = await prisma.saleInstallment.findMany({
+      where: { tenantId, status: { in: ["PENDING", "PARTIAL", "OVERDUE"] } },
+      include: { sale: { select: { invoiceNumber: true, customer: { select: { name: true, phone: true } } } } },
+      orderBy: { dueDate: "asc" },
+      take: 30,
+    });
+    let overdueCount = 0;
+    let overdueTotal = 0;
+    let totalRemaining = 0;
+    const rows = openInstallments.map((inst) => {
+      const rem = Math.max(0, Number(inst.amount) - Number(inst.paidAmount));
+      const isLate = inst.status === "OVERDUE" || new Date(inst.dueDate).getTime() < now.getTime();
+      totalRemaining += rem;
+      if (isLate) {
+        overdueCount += 1;
+        overdueTotal += rem;
+      }
+      return [
+        inst.sale?.invoiceNumber ?? inst.saleId,
+        inst.sale?.customer?.name ?? "عميل",
+        `#${inst.installmentNo}`,
+        new Date(inst.dueDate).toISOString().slice(0, 10),
+        isLate ? "متأخر" : "قادم",
+        fmt(rem),
+      ];
+    });
+    return {
+      intent,
+      answer:
+        openInstallments.length > 0
+          ? `لديك ${overdueCount} قسطًا متأخرًا بقيمة ${fmt(overdueTotal)}، وإجمالي الأقساط غير المحصّلة ${fmt(totalRemaining)}.`
+          : "لا توجد أقساط متأخرة أو مستحقة حاليًا.",
+      metrics: [
+        { label: "أقساط متأخرة", value: String(overdueCount) },
+        { label: "قيمة المتأخرات", value: fmt(overdueTotal) },
+        { label: "إجمالي الأقساط المفتوحة", value: fmt(totalRemaining) },
+      ],
+      columns: ["الفاتورة", "العميل", "القسط", "الاستحقاق", "الحالة", "المتبقي"],
+      rows,
+    };
+  }
+
+  if (intent === "open_quotes") {
+    if (!can("sales.view")) {
+      return {
+        intent,
+        denied: true,
+        requiredPermission: "sales.view",
+        answer: "عذرًا، عرض عروض الأسعار يتطلب صلاحية `sales.view`.",
+        metrics: [],
+      };
+    }
+    const quotes = await prisma.salesQuote.findMany({
+      where: { tenantId, status: { in: ["DRAFT", "SENT", "ACCEPTED"] } },
+      include: { customer: { select: { name: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 25,
+    });
+    const pipelineValue = quotes.reduce((s, q) => s + (Number(q.total) || 0), 0);
+    return {
+      intent,
+      answer:
+        quotes.length > 0
+          ? `يوجد ${quotes.length} عرض سعر تجاري مفتوح بقيمة إجمالية محتملة قدرها ${fmt(pipelineValue)}.`
+          : "لا توجد عروض أسعار مفتوحة حاليًا.",
+      metrics: [
+        { label: "عروض الأسعار المفتوحة", value: String(quotes.length) },
+        { label: "القيمة الإجمالية المحتملة", value: fmt(pipelineValue) },
+      ],
+      columns: ["رقم العرض", "العميل", "النوع", "الحالة", "الإجمالي"],
+      rows: quotes.map((q) => [
+        q.quoteNumber,
+        q.customer?.name ?? "عميل عابر",
+        q.saleType,
+        q.status,
+        fmt(q.total),
+      ]),
     };
   }
 
