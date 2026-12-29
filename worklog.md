@@ -246,3 +246,14 @@ Work Log:
   - Fixed mobile header spacing and hero overlay stacking in src/app/page.tsx + RTL dir="ltr" bidi isolation for currency values.
   - Fixed RTL barcode input alignment in src/app/(dashboard)/sales/page.tsx and added all 12 missing trilingual keys across ar.ts, fr.ts, and en.ts.
 - Verification: Verified 126/126 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), clean next build (79 routes), and live desktop/mobile browser QA.
+---
+Task ID: v2.2-vertical-pos-custom-fields-executive-dashboard
+Agent: Antigravity
+Task: Vertical-Adaptive POS & Inventory Custom Fields, Executive Period Analytics & Expanded Global Search
+
+Work Log:
+- Reusable Dynamic Custom Fields (src/components/erp/custom-fields-inputs.tsx): Built schema-driven renderer for tenant-defined text/number/date/select/boolean fields persisted in customValuesJson; wired into /inventory Create/Edit modal alongside measurement unit selector (PRODUCT_UNITS), wholesalePrice, and flexible vertical category datalist, plus expanded PATCH /api/products/[id] whitelist.
+- Vertical-Adaptive POS (src/app/(dashboard)/sales/page.tsx): Added connected Retail/Wholesale pricing switcher (automatically re-pricing cart items from product.wholesalePrice) and Restaurant Order Mode (DINE_IN / TAKEAWAY / DELIVERY / COUNTER) + tableNumber controls when vertical is restaurant_cafe.
+- Executive RBAC-Aware Dashboard Analytics (src/app/api/dashboard/stats/route.ts & src/app/(dashboard)/dashboard/page.tsx): Added previous-month revenue/expense comparison (revenueGrowthPct, expensesGrowthPct), treasuryLiquidity, customerReceivables, expiringBatchesCount, branchPerformance, employeePerformance, vertical-adaptive KPI switching when repairs module is disabled, and strict server-side profits.view / debts.view gating.
+- Expanded Global Search (src/app/api/search/route.ts): Added strictly tenant-isolated warehouses and cashRegisters search results.
+- Verification: Expanded src/__tests__/smart-erp.test.ts with Wave 2.2 E2E test; verified 127/127 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build (79 routes).

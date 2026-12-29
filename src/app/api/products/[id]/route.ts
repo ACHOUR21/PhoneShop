@@ -47,10 +47,15 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       "category",
       "brand",
       "description",
+      "unit",
       "costPrice",
       "sellPrice",
+      "wholesalePrice",
       "quantity",
       "minQuantity",
+      "trackBatches",
+      "trackVariants",
+      "customValuesJson",
     ] as const;
     const data: Record<string, unknown> = {};
     for (const key of allowed) {

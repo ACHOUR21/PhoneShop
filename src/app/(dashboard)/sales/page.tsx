@@ -35,6 +35,7 @@ import { SaleStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
 import { useShopSettings } from "@/hooks/use-shop-settings";
+import { useTenantContext } from "@/hooks/use-tenant-context";
 import { useTranslation } from "@/hooks/use-translation";
 import { amountToWordsAr, amountToWordsFr, calculateTimbreFiscal } from "@/lib/algerian-invoice";
 import { PAYMENT_METHODS, SALE_STATUSES } from "@/lib/constants";
@@ -44,7 +45,9 @@ interface Product {
   id: string;
   sku: string;
   name: string;
+  unit?: string;
   sellPrice: number;
+  wholesalePrice?: number;
   quantity: number;
 }
 
@@ -98,6 +101,7 @@ interface SaleRow {
 export default function SalesPage() {
   const { t, language } = useTranslation();
   const { defaultTaxRate } = useShopSettings();
+  const { vertical } = useTenantContext();
   const canCreate = usePermission("sales.create");
   const canRefund = usePermission("sales.refund");
   const queryClient = useQueryClient();
@@ -111,6 +115,9 @@ export default function SalesPage() {
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [amountPaid, setAmountPaid] = useState("");
   const [installmentsCount, setInstallmentsCount] = useState("1");
+  const [saleType, setSaleType] = useState<"RETAIL" | "WHOLESALE">("RETAIL");
+  const [orderMode, setOrderMode] = useState<"COUNTER" | "DINE_IN" | "TAKEAWAY" | "DELIVERY">("COUNTER");
+  const [tableNumber, setTableNumber] = useState("");
   const [erpSale, setErpSale] = useState<SaleRow | null>(null);
 
   // Custom item, quick customer & parked carts modals
@@ -222,18 +229,38 @@ export default function SalesPage() {
     persistParked(parkedCarts.filter((x) => x.id !== id));
   }
 
+  function resolveProductPrice(p: Product, mode: "RETAIL" | "WHOLESALE" = saleType): number {
+    if (mode === "WHOLESALE" && Number(p.wholesalePrice) > 0) {
+      return Number(p.wholesalePrice);
+    }
+    return Number(p.sellPrice) || 0;
+  }
+
+  function switchSaleType(next: "RETAIL" | "WHOLESALE") {
+    setSaleType(next);
+    const byId = new Map<string, Product>(products.map((p) => [p.id, p]));
+    setCart((prev) =>
+      prev.map((item) => {
+        if (!item.productId) return item;
+        const prod = byId.get(item.productId);
+        return prod ? { ...item, unitPrice: resolveProductPrice(prod, next) } : item;
+      }),
+    );
+  }
+
   function addToCart(p: Product, imei?: string) {
     if (p.quantity <= 0) {
       toast.error(t("inventory.outOfStock"));
       return;
     }
+    const price = resolveProductPrice(p);
     setCart((prev) => {
       if (imei) {
         if (prev.some((i) => i.imei === imei)) {
           toast.error(t("sales.imeiInCart"));
           return prev;
         }
-        return [...prev, { productId: p.id, name: p.name, quantity: 1, unitPrice: p.sellPrice, maxStock: p.quantity, imei }];
+        return [...prev, { productId: p.id, name: p.name, quantity: 1, unitPrice: price, maxStock: p.quantity, imei }];
       }
       const existing = prev.find((i) => i.productId === p.id && !i.imei);
       if (existing) {
@@ -245,7 +272,7 @@ export default function SalesPage() {
           i.productId === p.id && !i.imei ? { ...i, quantity: i.quantity + 1, maxStock: p.quantity } : i
         );
       }
-      return [...prev, { productId: p.id, name: p.name, quantity: 1, unitPrice: p.sellPrice, maxStock: p.quantity }];
+      return [...prev, { productId: p.id, name: p.name, quantity: 1, unitPrice: price, maxStock: p.quantity }];
     });
   }
 
@@ -380,6 +407,9 @@ export default function SalesPage() {
         paymentMethod,
         amountPaid: paid,
         installmentsCount: Number(installmentsCount) > 1 ? Number(installmentsCount) : undefined,
+        saleType,
+        orderMode,
+        tableNumber: orderMode === "DINE_IN" && tableNumber.trim() ? tableNumber.trim() : undefined,
       }),
     });
     const d = await res.json();
@@ -392,6 +422,7 @@ export default function SalesPage() {
     setDiscount("0");
     setAmountPaid("");
     setInstallmentsCount("1");
+    setTableNumber("");
     setCustomerId("");
     setReceiptSaleId(d.sale.id);
     queryClient.invalidateQueries({ queryKey: ["sales"] });
@@ -669,6 +700,60 @@ export default function SalesPage() {
                   </Select>
                 </div>
               </div>
+              {/* Vertical-Adaptive POS Controls: Retail/Wholesale & Restaurant Table Mode */}
+              <div className="space-y-2 border-t border-border/70 pt-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">نوع التسعير</span>
+                  <div role="tablist" className="inline-flex rounded-lg border border-border/80 bg-muted/40 p-0.5 text-xs">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={saleType === "RETAIL"}
+                      onClick={() => switchSaleType("RETAIL")}
+                      className={`rounded-md px-2.5 py-1 font-medium transition-[background-color,color] duration-150 ${
+                        saleType === "RETAIL" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      تجزئة
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={saleType === "WHOLESALE"}
+                      onClick={() => switchSaleType("WHOLESALE")}
+                      className={`rounded-md px-2.5 py-1 font-medium transition-[background-color,color] duration-150 ${
+                        saleType === "WHOLESALE" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      جملة
+                    </button>
+                  </div>
+                </div>
+
+                {vertical.code === "restaurant_cafe" && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs">نمط الطلب</Label>
+                      <Select
+                        value={orderMode}
+                        onChange={(e) => setOrderMode(e.target.value as "COUNTER" | "DINE_IN" | "TAKEAWAY" | "DELIVERY")}
+                      >
+                        <option value="DINE_IN">صالة (طاولة)</option>
+                        <option value="TAKEAWAY">سفري</option>
+                        <option value="DELIVERY">توصيل</option>
+                        <option value="COUNTER">مباشر</option>
+                      </Select>
+                    </div>
+                    {orderMode === "DINE_IN" && (
+                      <div className="space-y-1">
+                        <Label className="text-xs">رقم الطاولة</Label>
+                        <Input value={tableNumber} onChange={(e) => setTableNumber(e.target.value)} placeholder="T-05" dir="ltr" />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
                   <Label>{t("sales.amountPaid")}</Label>

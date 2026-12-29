@@ -1,5 +1,6 @@
 import { isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { hasPermission } from "@/lib/rbac";
 import { getUserBranch } from "@/lib/repair-lifecycle";
 
 function startOfDay(d: Date) {
@@ -9,6 +10,11 @@ function startOfDay(d: Date) {
 }
 
 const CLOSED_REPAIR_STATUSES = ["DELIVERED", "CANCELLED", "UNREPAIRABLE"];
+
+function pctDelta(current: number, previous: number): number | null {
+  if (previous <= 0) return current > 0 ? 100 : 0;
+  return Math.round(((current - previous) / previous) * 1000) / 10;
+}
 
 // Deduplicated 24h proactive workshop alerts for overdue repairs and expiring warranties
 async function syncProactiveWorkshopAlerts(
@@ -68,21 +74,29 @@ export async function GET() {
   const auth = await requirePermissionApi("dashboard.view");
   if (isAuthResponse(auth)) return auth;
 
+  const canViewProfits = hasPermission(auth.role, "profits.view", auth.customPermissions);
+  const canViewDebts = hasPermission(auth.role, "debts.view", auth.customPermissions);
+
   const userBranch = await getUserBranch(auth.userId);
   const tenantFilter = { tenantId: auth.tenantId };
   const branchFilter = userBranch ? { ...tenantFilter, branch: userBranch } : tenantFilter;
 
   const now = new Date();
   const in7Days = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+  const in30Days = new Date(now.getTime() + 30 * 24 * 3600 * 1000);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const prevMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const todayStart = startOfDay(now);
   const weekStart = new Date(now.getTime() - 6 * 24 * 3600 * 1000);
 
   const [
     salesMonthRows,
+    salesPrevMonthRows,
     salesToday,
     repairsMonthRows,
+    repairsPrevMonthRows,
     expensesMonth,
+    expensesPrevMonth,
     activeRepairs,
     pendingPickup,
     totalCustomers,
@@ -94,14 +108,26 @@ export async function GET() {
   ] = await Promise.all([
     prisma.sale.findMany({
       where: { ...tenantFilter, createdAt: { gte: monthStart }, status: { in: ["COMPLETED", "PENDING"] } },
-      include: { items: { include: { product: { select: { costPrice: true } } } } },
+      include: {
+        items: { include: { product: { select: { costPrice: true } } } },
+        cashier: { select: { id: true, name: true } },
+      },
+    }),
+    prisma.sale.findMany({
+      where: { ...tenantFilter, createdAt: { gte: prevMonthStart, lt: monthStart }, status: { in: ["COMPLETED", "PENDING"] } },
+      select: { total: true },
     }),
     prisma.sale.aggregate({ _sum: { total: true }, where: { ...tenantFilter, createdAt: { gte: todayStart }, status: { in: ["COMPLETED", "PENDING"] } } }),
     prisma.repair.findMany({
       where: { ...branchFilter, createdAt: { gte: monthStart }, status: { not: "CANCELLED" } },
       include: { parts: true },
     }),
+    prisma.repair.findMany({
+      where: { ...branchFilter, createdAt: { gte: prevMonthStart, lt: monthStart }, status: { not: "CANCELLED" } },
+      select: { paidAmount: true, deposit: true },
+    }),
     prisma.expense.aggregate({ _sum: { amount: true }, where: { ...tenantFilter, date: { gte: monthStart } } }),
+    prisma.expense.aggregate({ _sum: { amount: true }, where: { ...tenantFilter, date: { gte: prevMonthStart, lt: monthStart } } }),
     prisma.repair.count({ where: { ...branchFilter, status: { notIn: CLOSED_REPAIR_STATUSES } } }),
     prisma.repair.count({ where: { ...branchFilter, status: "READY" } }),
     prisma.customer.count({ where: tenantFilter }),
@@ -125,7 +151,17 @@ export async function GET() {
     }),
   ]);
 
-  const [overdueRepairs, pendingQuotes, waitingPartsRepairs, readyRepairs, expiringWarrantiesRaw, supplierAgg] = await Promise.all([
+  const [
+    overdueRepairs,
+    pendingQuotes,
+    waitingPartsRepairs,
+    readyRepairs,
+    expiringWarrantiesRaw,
+    supplierAgg,
+    cashRegisters,
+    pendingSalesAll,
+    expiringBatches,
+  ] = await Promise.all([
     prisma.repair.findMany({
       where: {
         ...branchFilter,
@@ -180,6 +216,12 @@ export async function GET() {
       take: 15,
     }),
     prisma.supplier.aggregate({ where: tenantFilter, _sum: { balance: true } }),
+    prisma.cashRegister.findMany({ where: { ...tenantFilter, active: true }, select: { currentBalance: true } }),
+    prisma.sale.findMany({ where: { ...tenantFilter, status: "PENDING" }, select: { total: true, amountPaid: true } }),
+    prisma.productBatch.findMany({
+      where: { ...tenantFilter, quantity: { gt: 0 }, expiryDate: { lte: in30Days } },
+      select: { id: true },
+    }),
   ]);
 
   const expiringWarranties = (
@@ -194,39 +236,78 @@ export async function GET() {
     .filter((w) => (w.repair?.tenantId || "default-tenant") === auth.tenantId && (!userBranch || (w.repair?.branch || "Main") === userBranch))
     .slice(0, 5);
 
-  // Trigger non-blocking 24h-deduplicated proactive notifications
   await syncProactiveWorkshopAlerts(
     auth.tenantId,
     overdueRepairs as { id: string; ticketNumber: string; brand: string; model: string }[],
     expiringWarranties,
   );
 
-  // POS sales revenue + COGS
+  // POS sales revenue + COGS + Employee & Branch performance
   let posRevenueMonth = 0;
   let posCogsMonth = 0;
+  const empMap = new Map<string, { name: string; orders: number; revenue: number }>();
+  const branchMap = new Map<string, { branch: string; salesCount: number; repairCount: number; revenue: number }>();
+
   for (const s of salesMonthRows) {
-    posRevenueMonth += Number(s.total) || 0;
+    const saleTotal = Number(s.total) || 0;
+    posRevenueMonth += saleTotal;
     for (const it of (s.items ?? []) as { quantity: number; product?: { costPrice?: number } | null }[]) {
       posCogsMonth += (Number(it.quantity) || 0) * (Number(it.product?.costPrice) || 0);
     }
+
+    const cashier = (s as { cashier?: { id?: string; name?: string } | null }).cashier;
+    if (cashier?.name) {
+      const key = cashier.id ?? cashier.name;
+      const cur = empMap.get(key) ?? { name: cashier.name, orders: 0, revenue: 0 };
+      cur.orders += 1;
+      cur.revenue += saleTotal;
+      empMap.set(key, cur);
+    }
+
+    const bName = String((s as { branch?: string | null }).branch || "Main");
+    const bCur = branchMap.get(bName) ?? { branch: bName, salesCount: 0, repairCount: 0, revenue: 0 };
+    bCur.salesCount += 1;
+    bCur.revenue += saleTotal;
+    branchMap.set(bName, bCur);
   }
 
-  // Repair collected revenue + actual ISSUED parts cost only (exclude PLANNED / RETURNED)
+  // Repair collected revenue + actual ISSUED parts cost only
   let repairRevenueMonth = 0;
   let repairPartsCost = 0;
   for (const r of repairsMonthRows) {
-    repairRevenueMonth += Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
+    const collected = Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0));
+    repairRevenueMonth += collected;
     for (const p of (r.parts ?? []) as { quantity: number; unitCost: number; status?: string }[]) {
       if (p.status === "PLANNED" || p.status === "RETURNED") continue;
       repairPartsCost += (Number(p.quantity) || 0) * (Number(p.unitCost) || 0);
     }
+    const bName = String(r.branch || "Main");
+    const bCur = branchMap.get(bName) ?? { branch: bName, salesCount: 0, repairCount: 0, revenue: 0 };
+    bCur.repairCount += 1;
+    bCur.revenue += collected;
+    branchMap.set(bName, bCur);
   }
+
+  // Previous month comparison
+  const prevPosRevenue = salesPrevMonthRows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+  const prevRepairRevenue = repairsPrevMonthRows.reduce(
+    (s, r) => s + Math.max(Number(r.paidAmount ?? 0), Number(r.deposit ?? 0)),
+    0,
+  );
+  const prevMonthRevenue = prevPosRevenue + prevRepairRevenue;
+  const prevMonthExpenses = expensesPrevMonth._sum.amount ?? 0;
 
   const revenueMonth = posRevenueMonth + repairRevenueMonth;
   const cogsMonth = posCogsMonth + repairPartsCost;
   const expenses = expensesMonth._sum.amount ?? 0;
   const grossProfit = revenueMonth - cogsMonth;
   const profit = grossProfit - expenses;
+
+  const treasuryLiquidity = cashRegisters.reduce((s, r) => s + (Number(r.currentBalance) || 0), 0);
+  const customerReceivables = pendingSalesAll.reduce(
+    (s, r) => s + Math.max(0, (Number(r.total) || 0) - (Number(r.amountPaid) || 0)),
+    0,
+  );
 
   // Build 7-day revenue series (sales + repairs)
   const repairsWeek = repairsMonthRows.filter((r) => new Date(r.createdAt).getTime() >= weekStart.getTime());
@@ -247,14 +328,25 @@ export async function GET() {
 
   return ok({
     revenueMonth,
+    prevMonthRevenue,
+    revenueGrowthPct: pctDelta(revenueMonth, prevMonthRevenue),
     posRevenueMonth,
     repairRevenueMonth,
-    cogsMonth,
-    grossProfit,
+    cogsMonth: canViewProfits ? cogsMonth : null,
+    grossProfit: canViewProfits ? grossProfit : null,
+    profit: canViewProfits ? profit : null,
+    canViewProfits,
+    canViewDebts,
     todaySales: salesToday._sum.total ?? 0,
     expensesMonth: expenses,
-    profit,
-    supplierPayables: supplierAgg._sum.balance ?? 0,
+    prevMonthExpenses,
+    expensesGrowthPct: pctDelta(expenses, prevMonthExpenses),
+    treasuryLiquidity,
+    customerReceivables: canViewDebts ? customerReceivables : null,
+    supplierPayables: canViewDebts ? (supplierAgg._sum.balance ?? 0) : null,
+    expiringBatchesCount: expiringBatches.length,
+    branchPerformance: Array.from(branchMap.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 8),
+    employeePerformance: Array.from(empMap.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 6),
     activeRepairs,
     pendingPickup,
     totalCustomers,

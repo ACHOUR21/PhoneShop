@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowUpDown, Barcode, Boxes, ClipboardCheck, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload, Warehouse } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CustomFieldsInputs, parseCustomValues } from "@/components/erp/custom-fields-inputs";
 import { InventoryErpDialog } from "@/components/erp/inventory-erp-dialog";
 import { Badge } from "@/components/ui/badge";
 import { BarcodeSvg } from "@/components/ui/barcode-svg";
@@ -17,6 +18,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
+import { PRODUCT_UNITS } from "@/lib/business-verticals";
 import { PRODUCT_CATEGORIES } from "@/lib/constants";
 import { formatCurrency, formatDateTime } from "@/lib/utils";
 
@@ -27,10 +29,13 @@ interface ProductRow {
   category: string;
   brand?: string;
   description?: string;
+  unit?: string;
   costPrice: number;
   sellPrice: number;
+  wholesalePrice?: number;
   quantity: number;
   minQuantity: number;
+  customValuesJson?: string | null;
 }
 
 const EMPTY = {
@@ -39,8 +44,10 @@ const EMPTY = {
   category: "general",
   brand: "",
   description: "",
+  unit: "piece",
   costPrice: "0",
   sellPrice: "0",
+  wholesalePrice: "0",
   quantity: "0",
   minQuantity: "5",
 };
@@ -59,6 +66,7 @@ export default function InventoryPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setFormState] = useState(EMPTY);
+  const [customValues, setCustomValues] = useState<Record<string, string>>({});
 
   const [adjustProduct, setAdjustProduct] = useState<ProductRow | null>(null);
   const [adjustDelta, setAdjustDelta] = useState("1");
@@ -203,6 +211,7 @@ export default function InventoryPage() {
   function openCreate() {
     setEditingId(null);
     setFormState(EMPTY);
+    setCustomValues({});
     setDialogOpen(true);
   }
 
@@ -214,17 +223,23 @@ export default function InventoryPage() {
       category: p.category,
       brand: p.brand ?? "",
       description: p.description ?? "",
+      unit: p.unit ?? "piece",
       costPrice: String(p.costPrice),
       sellPrice: String(p.sellPrice),
+      wholesalePrice: String(p.wholesalePrice ?? 0),
       quantity: String(p.quantity),
       minQuantity: String(p.minQuantity),
     });
+    setCustomValues(parseCustomValues(p.customValuesJson));
     setDialogOpen(true);
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const url = editingId ? `/api/products/${editingId}` : "/api/products";
+    const nonEmptyCustom = Object.fromEntries(
+      Object.entries(customValues).filter(([, v]) => String(v ?? "").trim() !== ""),
+    );
     const res = await fetch(url, {
       method: editingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
@@ -232,8 +247,10 @@ export default function InventoryPage() {
         ...form,
         costPrice: Number(form.costPrice) || 0,
         sellPrice: Number(form.sellPrice) || 0,
+        wholesalePrice: Number(form.wholesalePrice) || 0,
         quantity: Number(form.quantity) || 0,
         minQuantity: Number(form.minQuantity) || 0,
+        customValuesJson: Object.keys(nonEmptyCustom).length > 0 ? JSON.stringify(nonEmptyCustom) : null,
       }),
     });
     if (!res.ok) {
@@ -245,6 +262,7 @@ export default function InventoryPage() {
     setDialogOpen(false);
     setEditingId(null);
     setFormState(EMPTY);
+    setCustomValues({});
     queryClient.invalidateQueries({ queryKey: ["products"] });
   }
 
@@ -502,44 +520,63 @@ export default function InventoryPage() {
               <Input value={form.name} onChange={set("name")} required />
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1">
               <Label>{t("inventory.category")}</Label>
-              <Select value={form.category} onChange={set("category")}>
+              <Input
+                list="erp-product-categories"
+                value={form.category}
+                onChange={set("category")}
+                placeholder="general"
+              />
+              <datalist id="erp-product-categories">
                 {PRODUCT_CATEGORIES.map((c) => (
                   <option key={c} value={c}>{t(`productCat.${c}`)}</option>
                 ))}
-              </Select>
+              </datalist>
             </div>
             <div className="space-y-1">
               <Label>{t("repairs.brand")}</Label>
               <Input value={form.brand} onChange={set("brand")} />
             </div>
+            <div className="space-y-1">
+              <Label>وحدة القياس / Unit</Label>
+              <Select value={form.unit} onChange={set("unit")}>
+                {PRODUCT_UNITS.map((u) => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </Select>
+            </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1">
               <Label>{t("inventory.costPrice")}</Label>
-              <Input type="number" min="0" value={form.costPrice} onChange={set("costPrice")} />
+              <Input type="number" min="0" value={form.costPrice} onChange={set("costPrice")} dir="ltr" />
             </div>
             <div className="space-y-1">
               <Label>{t("inventory.sellPrice")}</Label>
-              <Input type="number" min="0" value={form.sellPrice} onChange={set("sellPrice")} />
+              <Input type="number" min="0" value={form.sellPrice} onChange={set("sellPrice")} dir="ltr" />
+            </div>
+            <div className="space-y-1">
+              <Label>سعر الجملة / Wholesale</Label>
+              <Input type="number" min="0" value={form.wholesalePrice} onChange={set("wholesalePrice")} dir="ltr" />
             </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <Label>{t("inventory.quantity")}</Label>
-              <Input type="number" min="0" value={form.quantity} onChange={set("quantity")} />
+              <Input type="number" min="0" value={form.quantity} onChange={set("quantity")} dir="ltr" />
             </div>
             <div className="space-y-1">
               <Label>{t("inventory.minQuantity")}</Label>
-              <Input type="number" min="0" value={form.minQuantity} onChange={set("minQuantity")} />
+              <Input type="number" min="0" value={form.minQuantity} onChange={set("minQuantity")} dir="ltr" />
             </div>
           </div>
           <div className="space-y-1">
             <Label>{t("common.notes")}</Label>
             <Textarea value={form.description} onChange={set("description")} rows={2} />
           </div>
+          <CustomFieldsInputs entityType="product" values={customValues} onChange={setCustomValues} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit">{editingId ? t("common.save") : t("common.create")}</Button>

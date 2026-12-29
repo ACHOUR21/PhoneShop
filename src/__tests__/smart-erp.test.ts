@@ -45,6 +45,9 @@ let treasuryPOST: typeof import("@/app/api/treasury/route").POST;
 let aiAskGET: typeof import("@/app/api/ai/ask/route").GET;
 let aiAskPOST: typeof import("@/app/api/ai/ask/route").POST;
 let billingPOST: typeof import("@/app/api/billing/route").POST;
+let productPATCH: typeof import("@/app/api/products/[id]/route").PATCH;
+let dashboardStatsGET: typeof import("@/app/api/dashboard/stats/route").GET;
+let searchGET: typeof import("@/app/api/search/route").GET;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -94,6 +97,9 @@ beforeAll(async () => {
   aiAskGET = aiRoute.GET;
   aiAskPOST = aiRoute.POST;
   billingPOST = (await import("@/app/api/billing/route")).POST;
+  productPATCH = (await import("@/app/api/products/[id]/route")).PATCH;
+  dashboardStatsGET = (await import("@/app/api/dashboard/stats/route")).GET;
+  searchGET = (await import("@/app/api/search/route")).GET;
 });
 
 afterAll(async () => {
@@ -639,5 +645,80 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     const subJson = await subRes.json();
     expect(subJson.invoice.planCode).toBe("PRO");
     expect(subJson.invoice.amount).toBe(3500);
+  });
+
+  it("7. Wave 2.2: Product ERP PATCH (unit/wholesale/customValues), Restaurant Table POS, RBAC Dashboard Analytics & Expanded Global Search Isolation", async () => {
+    // 1. Update Grocery milk product with unit, wholesalePrice, and customValuesJson
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+    const patchProd = await productPATCH(
+      jsonReq(`http://localhost/api/products/${milkProductId}`, "PATCH", {
+        unit: "liter",
+        wholesalePrice: 140,
+        customValuesJson: JSON.stringify({ aisle_no: "B-12" }),
+      }),
+      { params: Promise.resolve({ id: milkProductId }) },
+    );
+    expect(patchProd.status).toBe(200);
+    const patchedJson = await patchProd.json();
+    expect(patchedJson.product.unit).toBe("liter");
+    expect(patchedJson.product.wholesalePrice).toBe(140);
+    expect(patchedJson.product.customValuesJson).toContain("B-12");
+
+    // 2. Restaurant DINE_IN + tableNumber sale persistence
+    const dineInSale = await salesPOST(
+      jsonReq("http://localhost/api/sales", "POST", {
+        items: [{ name: "وجبة غداء كاملة", quantity: 2, unitPrice: 950 }],
+        paymentMethod: "cash",
+        amountPaid: 1900,
+        saleType: "RETAIL",
+        orderMode: "DINE_IN",
+        tableNumber: "T-07",
+      }),
+    );
+    expect(dineInSale.status).toBe(201);
+    const dineInJson = await dineInSale.json();
+    expect(dineInJson.sale.orderMode).toBe("DINE_IN");
+    expect(dineInJson.sale.tableNumber).toBe("T-07");
+
+    // 3. Executive Dashboard Stats as Owner -> period deltas, liquidity, expiring batches, branch/employee perf, profits visible
+    const ownerDash = await (await dashboardStatsGET()).json();
+    expect(ownerDash.canViewProfits).toBe(true);
+    expect(ownerDash.canViewDebts).toBe(true);
+    expect(typeof ownerDash.profit).toBe("number");
+    expect(typeof ownerDash.revenueGrowthPct).toBe("number");
+    expect(ownerDash.treasuryLiquidity).toBe(60000);
+    expect(ownerDash.expiringBatchesCount).toBeGreaterThanOrEqual(1);
+    expect(ownerDash.branchPerformance.length).toBeGreaterThanOrEqual(1);
+    expect(ownerDash.employeePerformance.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Dashboard Stats as limited Custom Role user (Sami) -> profits & debts MUST be null!
+    mockSession.current = {
+      user: { id: limitedCashierId, email: "sami@freshmart.dz", role: "CASHIER", name: "Sami", tenantId: groceryTenantId },
+    };
+    const samiDash = await (await dashboardStatsGET()).json();
+    expect(samiDash.canViewProfits).toBe(false);
+    expect(samiDash.profit).toBeNull();
+    expect(samiDash.cogsMonth).toBeNull();
+    expect(samiDash.canViewDebts).toBe(false);
+    expect(samiDash.customerReceivables).toBeNull();
+
+    // 5. Expanded Global Search returns Grocery's warehouse & safe, and leaks ZERO to Apparel tenant
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+    const searchWh = await (await searchGET(new NextRequest("http://localhost/api/search?q=%D8%A7%D9%84%D8%AA%D8%A8%D8%B1%D9%8A%D8%AF"))).json();
+    expect(searchWh.warehouses.length).toBeGreaterThanOrEqual(1);
+    const searchSafe = await (await searchGET(new NextRequest("http://localhost/api/search?q=%D8%A7%D9%84%D8%AE%D8%B2%D9%8A%D9%86%D8%A9"))).json();
+    expect(searchSafe.cashRegisters.length).toBeGreaterThanOrEqual(1);
+
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const crossSearchWh = await (await searchGET(new NextRequest("http://localhost/api/search?q=%D8%A7%D9%84%D8%AA%D8%A8%D8%B1%D9%8A%D8%AF"))).json();
+    expect(crossSearchWh.warehouses.length).toBe(0);
+    const crossSearchSafe = await (await searchGET(new NextRequest("http://localhost/api/search?q=%D8%A7%D9%84%D8%AE%D8%B2%D9%8A%D9%86%D8%A9"))).json();
+    expect(crossSearchSafe.cashRegisters.length).toBe(0);
   });
 });

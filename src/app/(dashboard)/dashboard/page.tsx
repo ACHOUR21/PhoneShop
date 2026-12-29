@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Barcode, CheckCircle2, Clock, MessageCircle, Monitor, Package, Plus, ShieldCheck, ShoppingCart, Users, Wallet, Wrench } from "lucide-react";
+import { AlertTriangle, Barcode, Building2, CheckCircle2, Clock, Landmark, MessageCircle, Monitor, Package, Plus, ShieldCheck, ShoppingCart, Users, Wallet, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -16,6 +16,7 @@ import { RepairStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { usePermission } from "@/hooks/use-permission";
 import { useShopSettings } from "@/hooks/use-shop-settings";
+import { useTenantContext } from "@/hooks/use-tenant-context";
 import { useTranslation } from "@/hooks/use-translation";
 import { buildWhatsAppUrl, formatCurrency, formatDate } from "@/lib/utils";
 
@@ -28,9 +29,11 @@ async function fetchStats() {
 export default function DashboardPage() {
   const { t } = useTranslation();
   const { shopName } = useShopSettings();
-  const canCreateRepair = usePermission("repairs.create");
-  const canCreateSale = usePermission("sales.create");
-  const canViewInventory = usePermission("inventory.view");
+  const { hasModule } = useTenantContext();
+  const canCreateRepair = usePermission("repairs.create") && hasModule("repairs");
+  const canCreateSale = usePermission("sales.create") && hasModule("pos");
+  const canViewInventory = usePermission("inventory.view") && hasModule("inventory");
+  const repairsEnabled = hasModule("repairs");
   const { data, isLoading, error } = useQuery({ queryKey: ["dashboard-stats"], queryFn: fetchStats });
 
   const [imeiOpen, setImeiOpen] = useState(false);
@@ -83,6 +86,7 @@ export default function DashboardPage() {
   }
 
   const maxStatus = Math.max(1, ...(data.repairsByStatus ?? []).map((s: { count: number }) => s.count));
+  const revGrowth = typeof data.revenueGrowthPct === "number" ? data.revenueGrowthPct : null;
 
   return (
     <div>
@@ -101,13 +105,13 @@ export default function DashboardPage() {
             )}
             {canCreateSale && (
               <Link href="/sales">
-                <Button size="sm" variant="outline">
+                <Button size="sm" variant={canCreateRepair ? "outline" : "default"}>
                   <ShoppingCart className="size-4" />
                   {t("nav.sales")}
                 </Button>
               </Link>
             )}
-            {canViewInventory && (
+            {canViewInventory && repairsEnabled && (
               <Button size="sm" variant="outline" onClick={() => setImeiOpen(true)}>
                 <Barcode className="size-4" />
                 {t("imei.lookup")}
@@ -122,14 +126,28 @@ export default function DashboardPage() {
           title={t("dashboard.revenue")}
           value={formatCurrency(data.revenueMonth ?? 0)}
           icon={<Wallet className="size-4" />}
-          hint={`${t("nav.sales")}: ${formatCurrency(data.posRevenueMonth ?? 0)} | ${t("nav.repairs")}: ${formatCurrency(data.repairRevenueMonth ?? 0)}`}
+          trend={revGrowth !== null ? (revGrowth >= 0 ? "up" : "down") : "neutral"}
+          hint={
+            revGrowth !== null
+              ? `${revGrowth >= 0 ? "+" : ""}${revGrowth}% · ${t("nav.sales")}: ${formatCurrency(data.posRevenueMonth ?? 0)}`
+              : `${t("nav.sales")}: ${formatCurrency(data.posRevenueMonth ?? 0)}`
+          }
         />
-        <StatCard
-          title={t("dashboard.repairs")}
-          value={data.activeRepairs ?? 0}
-          icon={<Wrench className="size-4" />}
-          hint={`${t("dashboard.pendingRepairs")}: ${data.pendingPickup ?? 0}`}
-        />
+        {repairsEnabled ? (
+          <StatCard
+            title={t("dashboard.repairs")}
+            value={data.activeRepairs ?? 0}
+            icon={<Wrench className="size-4" />}
+            hint={`${t("dashboard.pendingRepairs")}: ${data.pendingPickup ?? 0}`}
+          />
+        ) : (
+          <StatCard
+            title={t("treasury.totalBalance")}
+            value={formatCurrency(data.treasuryLiquidity ?? 0)}
+            icon={<Landmark className="size-4" />}
+            hint={data.canViewDebts && data.customerReceivables ? `${t("repairs.balance")}: ${formatCurrency(data.customerReceivables)}` : undefined}
+          />
+        )}
         <StatCard
           title={t("dashboard.customers")}
           value={data.totalCustomers ?? 0}
@@ -139,7 +157,8 @@ export default function DashboardPage() {
           title={t("dashboard.lowStock")}
           value={data.lowStockCount ?? 0}
           icon={<AlertTriangle className="size-4" />}
-          trend={(data.lowStockCount ?? 0) > 0 ? "down" : "neutral"}
+          hint={data.expiringBatchesCount > 0 ? `${t("erp.batches")}: ${data.expiringBatchesCount}` : undefined}
+          trend={(data.lowStockCount ?? 0) > 0 || (data.expiringBatchesCount ?? 0) > 0 ? "down" : "neutral"}
         />
       </div>
 
@@ -243,7 +262,7 @@ export default function DashboardPage() {
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-muted">
                   <div
-                    className="h-full rounded-full bg-primary transition-all"
+                    className="h-full rounded-full bg-primary transition-[width] duration-200"
                     style={{ width: `${(s.count / maxStatus) * 100}%` }}
                   />
                 </div>
@@ -325,30 +344,86 @@ export default function DashboardPage() {
       </div>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          title={t("reports.cogs")}
-          value={formatCurrency(data.cogsMonth ?? 0)}
-          icon={<Package className="size-4" />}
-          hint={`${t("reports.grossProfit")}: ${formatCurrency(data.grossProfit ?? 0)}`}
-        />
+        {data.canViewProfits !== false && (
+          <StatCard
+            title={t("reports.cogs")}
+            value={formatCurrency(data.cogsMonth ?? 0)}
+            icon={<Package className="size-4" />}
+            hint={`${t("reports.grossProfit")}: ${formatCurrency(data.grossProfit ?? 0)}`}
+          />
+        )}
         <StatCard
           title={t("dashboard.expenses")}
           value={formatCurrency(data.expensesMonth ?? 0)}
           icon={<Monitor className="size-4" />}
         />
-        <StatCard
-          title={t("dashboard.profit")}
-          value={formatCurrency(data.profit ?? 0)}
-          icon={<Wallet className="size-4" />}
-          trend={(data.profit ?? 0) >= 0 ? "up" : "down"}
-        />
-        <StatCard
-          title={t("suppliers.balance")}
-          value={formatCurrency(data.supplierPayables ?? 0)}
-          icon={<Clock className="size-4" />}
-          trend={(data.supplierPayables ?? 0) > 0 ? "down" : "neutral"}
-        />
+        {data.canViewProfits !== false && (
+          <StatCard
+            title={t("dashboard.profit")}
+            value={formatCurrency(data.profit ?? 0)}
+            icon={<Wallet className="size-4" />}
+            trend={(data.profit ?? 0) >= 0 ? "up" : "down"}
+          />
+        )}
+        {data.canViewDebts !== false && (
+          <StatCard
+            title={t("suppliers.balance")}
+            value={formatCurrency(data.supplierPayables ?? 0)}
+            icon={<Clock className="size-4" />}
+            trend={(data.supplierPayables ?? 0) > 0 ? "down" : "neutral"}
+          />
+        )}
       </div>
+
+      {/* Branch & Employee Performance */}
+      {((data.branchPerformance?.length ?? 0) > 0 || (data.employeePerformance?.length ?? 0) > 0) && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          {(data.branchPerformance?.length ?? 0) > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Building2 className="size-4 text-primary" />
+                  {t("saas.branches")}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {(data.branchPerformance as { branch: string; salesCount: number; repairCount: number; revenue: number }[]).map((b) => (
+                  <div key={b.branch} className="flex items-center justify-between border-b border-border/60 py-2 last:border-0">
+                    <div>
+                      <p className="font-medium">{b.branch}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {t("nav.sales")}: {b.salesCount} · {t("nav.repairs")}: {b.repairCount}
+                      </p>
+                    </div>
+                    <span className="font-semibold tabular-nums" dir="ltr">{formatCurrency(b.revenue)}</span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+          {(data.employeePerformance?.length ?? 0) > 0 && (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-base">
+                  <Users className="size-4 text-primary" />
+                  {t("nav.users")}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                {(data.employeePerformance as { name: string; orders: number; revenue: number }[]).map((emp) => (
+                  <div key={emp.name} className="flex items-center justify-between border-b border-border/60 py-2 last:border-0">
+                    <div>
+                      <p className="font-medium">{emp.name}</p>
+                      <p className="text-xs text-muted-foreground">{emp.orders} {t("nav.sales")}</p>
+                    </div>
+                    <span className="font-semibold tabular-nums" dir="ltr">{formatCurrency(emp.revenue)}</span>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
       {(data.readyRepairs?.length ?? 0) > 0 && (
         <Card className="mt-4 border-emerald-500/40">

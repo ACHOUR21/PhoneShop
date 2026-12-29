@@ -11,14 +11,14 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") ?? "").trim();
   if (q.length < 2) {
-    return ok({ repairs: [], customers: [], products: [], sales: [], serials: [], tradeIns: [], suppliers: [] });
+    return ok({ repairs: [], customers: [], products: [], sales: [], serials: [], tradeIns: [], suppliers: [], warehouses: [], cashRegisters: [] });
   }
 
   const userBranch = await getUserBranch(auth.userId);
   const tenantFilter = { tenantId: auth.tenantId };
   const branchFilter = userBranch ? { ...tenantFilter, branch: userBranch } : tenantFilter;
 
-  const [repairs, customers, products, sales, serialsRaw, tradeIns, suppliers] = await Promise.all([
+  const [repairs, customers, products, sales, serialsRaw, tradeIns, suppliers, warehouses, cashRegisters] = await Promise.all([
     hasPermission(auth.role, "repairs.view")
       ? prisma.repair.findMany({
           where: {
@@ -111,11 +111,33 @@ export async function GET(req: NextRequest) {
           take: 5,
         })
       : [],
+    hasPermission(auth.role, "inventory.view")
+      ? prisma.warehouse.findMany({
+          where: {
+            ...tenantFilter,
+            active: true,
+            OR: [{ name: { contains: q } }, { code: { contains: q } }],
+          },
+          orderBy: { name: "asc" },
+          take: 5,
+        })
+      : [],
+    hasPermission(auth.role, "treasury.view")
+      ? prisma.cashRegister.findMany({
+          where: {
+            ...tenantFilter,
+            active: true,
+            OR: [{ name: { contains: q } }, { branchName: { contains: q } }],
+          },
+          orderBy: { name: "asc" },
+          take: 5,
+        })
+      : [],
   ]);
 
   const serials = (serialsRaw as { product?: { tenantId?: string } | null }[])
     .filter((s) => (s.product?.tenantId || "default-tenant") === auth.tenantId)
     .slice(0, 5);
 
-  return ok({ repairs, customers, products, sales, serials, tradeIns, suppliers });
+  return ok({ repairs, customers, products, sales, serials, tradeIns, suppliers, warehouses, cashRegisters });
 }
