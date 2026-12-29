@@ -817,6 +817,18 @@ const en: Record<string, string> = {
   "ai.reorderSuggestions": "Reorder Suggestions",
   "ai.anomalies": "Anomalies & Alerts",
   "ai.financialBrief": "Financial Summary",
+  "common.reference": "Reference",
+  "common.type": "Type",
+  "common.amount": "Amount",
+  "erp.warehouses": "Warehouses",
+  "erp.variants": "Colors & Sizes",
+  "erp.batches": "Batches & Expiry",
+  "erp.installments": "Installments",
+  "erp.returns": "Returns & Exchanges",
+  "saleStatus.COMPLETED": "Completed",
+  "saleStatus.PENDING": "Pending / Credit",
+  "saleStatus.CANCELLED": "Cancelled",
+  "saleStatus.REFUNDED": "Refunded",
 };
 
 export default en;

@@ -1,9 +1,10 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpDown, Barcode, ClipboardCheck, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload } from "lucide-react";
+import { AlertTriangle, ArrowUpDown, Barcode, Boxes, ClipboardCheck, History, Package, Pencil, Plus, Printer, Search, Trash2, Upload, Warehouse } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { InventoryErpDialog } from "@/components/erp/inventory-erp-dialog";
 import { Badge } from "@/components/ui/badge";
 import { BarcodeSvg } from "@/components/ui/barcode-svg";
 import { Button } from "@/components/ui/button";
@@ -79,6 +80,11 @@ export default function InventoryPage() {
   const [stocktakeReason, setStocktakeReason] = useState("");
   const [countedMap, setCountedMap] = useState<Record<string, string>>({});
   const [applyingStocktake, setApplyingStocktake] = useState(false);
+
+  // Smart ERP Variants / Batches / Warehouses modal
+  const [erpDialogOpen, setErpDialogOpen] = useState(false);
+  const [erpDialogProduct, setErpDialogProduct] = useState<ProductRow | null>(null);
+  const [erpDialogTab, setErpDialogTab] = useState<"variants" | "batches" | "warehouses">("variants");
 
   async function handleCsvFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -314,6 +320,17 @@ export default function InventoryPage() {
         action={
           canEdit ? (
             <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setErpDialogProduct(null);
+                  setErpDialogTab("warehouses");
+                  setErpDialogOpen(true);
+                }}
+              >
+                <Warehouse className="size-4" />
+                {t("erp.warehouses")}
+              </Button>
               <Button variant="outline" onClick={() => setStocktakeOpen(true)}>
                 <ClipboardCheck className="size-4" />
                 {t("inventory.stocktake")}
@@ -404,6 +421,18 @@ export default function InventoryPage() {
                   <TableCell><StockBadge quantity={p.quantity} min={p.minQuantity} /></TableCell>
                   <TableCell>
                     <div className="flex gap-1">
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        title={`${t("erp.variants")} / ${t("erp.batches")}`}
+                        onClick={() => {
+                          setErpDialogProduct(p);
+                          setErpDialogTab("variants");
+                          setErpDialogOpen(true);
+                        }}
+                      >
+                        <Boxes className="size-4 text-primary" />
+                      </Button>
                       <Button
                         size="icon-sm"
                         variant="ghost"
@@ -869,6 +898,13 @@ export default function InventoryPage() {
           <Button variant="destructive" onClick={handleDelete}>{t("common.delete")}</Button>
         </DialogFooter>
       </Dialog>
+      <InventoryErpDialog
+        key={`${erpDialogProduct?.id ?? "warehouses"}-${erpDialogTab}`}
+        open={erpDialogOpen}
+        onOpenChange={setErpDialogOpen}
+        product={erpDialogProduct}
+        initialTab={erpDialogTab}
+      />
     </div>
   );
 }

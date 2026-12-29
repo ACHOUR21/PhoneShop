@@ -817,6 +817,18 @@ const fr: Record<string, string> = {
   "ai.reorderSuggestions": "Suggestions de réapprovisionnement",
   "ai.anomalies": "Alertes & anomalies",
   "ai.financialBrief": "Synthèse financière",
+  "common.reference": "Référence",
+  "common.type": "Type",
+  "common.amount": "Montant",
+  "erp.warehouses": "Entrepôts",
+  "erp.variants": "Couleurs & Tailles",
+  "erp.batches": "Lots & Péremption",
+  "erp.installments": "Échéances",
+  "erp.returns": "Retours & Échanges",
+  "saleStatus.COMPLETED": "Payée",
+  "saleStatus.PENDING": "En attente",
+  "saleStatus.CANCELLED": "Annulée",
+  "saleStatus.REFUNDED": "Remboursée",
 };
 
 export default fr;

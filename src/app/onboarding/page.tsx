@@ -188,7 +188,7 @@ export default function OnboardingPage() {
                               key={v.code}
                               type="button"
                               onClick={() => setForm((f) => ({ ...f, businessTypeCode: v.code }))}
-                              className={`rounded-xl border p-2.5 text-start transition-all ${
+                              className={`rounded-xl border p-2.5 text-start transition-[border-color,background-color] duration-150 ${
                                 selected
                                   ? "border-primary bg-primary/5 ring-1 ring-primary"
                                   : "hover:bg-muted/40"

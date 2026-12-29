@@ -85,8 +85,8 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       )}
       <aside
         className={cn(
-          "fixed inset-y-0 start-0 z-50 flex w-64 flex-col border-e bg-background transition-transform duration-200 lg:static lg:translate-x-0 no-print",
-          open ? "translate-x-0" : "-translate-x-full rtl:translate-x-full"
+          "fixed inset-y-0 start-0 z-50 flex w-64 shrink-0 flex-col border-e bg-background transition-transform duration-200 lg:static lg:translate-x-0 rtl:lg:translate-x-0 no-print",
+          open ? "translate-x-0" : "max-lg:-translate-x-full max-lg:rtl:translate-x-full"
         )}
       >
         <div className="flex h-16 items-center justify-between border-b px-4">

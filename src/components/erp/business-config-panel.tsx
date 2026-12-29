@@ -155,7 +155,7 @@ export function BusinessConfigPanel() {
                     setSelectedVertical(v.code);
                     if (!primaryColor) setPrimaryColor(v.accentColor);
                   }}
-                  className={`rounded-xl border p-3 text-start transition-all ${
+                  className={`rounded-xl border p-3 text-start transition-[border-color,background-color] duration-150 ${
                     isSelected ? "border-primary bg-primary/5 ring-1 ring-primary" : "hover:bg-muted/40"
                   }`}
                 >

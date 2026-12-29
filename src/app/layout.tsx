@@ -7,10 +7,10 @@ import { Providers } from "@/components/layout/providers";
 
 export const metadata: Metadata = {
   title: {
-    default: "PhoneShop Pro",
+    default: "PhoneShop Pro · Smart ERP",
     template: "%s | PhoneShop Pro",
   },
-  description: "Phone shop & repair management system — نظام إدارة محلات الهواتف والصيانة",
+  description: "Smart Multi-Business ERP Platform — منصة إدارة تجارية متعددة الأنشطة والصيانة والمخزون والمالية",
   manifest: "/manifest.json",
   icons: {
     icon: [
@@ -28,7 +28,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#6d28d9",
+  themeColor: "#1e3a5f",
   width: "device-width",
   initialScale: 1,
   maximumScale: 1,

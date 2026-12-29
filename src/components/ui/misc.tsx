@@ -59,12 +59,12 @@ export function PageHeader({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-6">
+    <div className="mb-6 flex flex-col gap-3 border-b border-border/70 pb-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
-        {description && <p className="text-sm text-muted-foreground mt-1">{description}</p>}
+        <h1 className="text-2xl font-bold tracking-tight text-foreground">{title}</h1>
+        {description && <p className="mt-1 max-w-[65ch] text-sm text-muted-foreground">{description}</p>}
       </div>
-      {action && <div className="flex items-center gap-2">{action}</div>}
+      {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
     </div>
   );
 }
@@ -83,18 +83,18 @@ export function StatCard({
   trend?: "up" | "down" | "neutral";
 }) {
   return (
-    <div className="rounded-xl border bg-card p-5 shadow-sm">
-      <div className="flex items-center justify-between">
+    <div className="rounded-xl border border-border/80 bg-card p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition-[border-color,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-primary/35 hover:shadow-[0_4px_14px_rgba(15,23,42,0.06)]">
+      <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-medium text-muted-foreground">{title}</p>
         <div className="rounded-lg bg-primary/10 p-2 text-primary">{icon}</div>
       </div>
-      <p className="mt-2 text-2xl font-bold tracking-tight">{value}</p>
+      <p className="mt-3 text-2xl font-bold tracking-tight tabular-nums text-foreground">{value}</p>
       {hint && (
         <p
           className={cn(
-            "mt-1 text-xs",
-            trend === "up" && "text-emerald-600",
-            trend === "down" && "text-red-600",
+            "mt-1.5 text-xs tabular-nums",
+            trend === "up" && "text-emerald-600 dark:text-emerald-400",
+            trend === "down" && "text-destructive",
             !trend && "text-muted-foreground"
           )}
         >

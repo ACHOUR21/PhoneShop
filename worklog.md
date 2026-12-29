@@ -228,3 +228,21 @@ Work Log:
 - Phase 5 & 6 (SaaS Polish, QA & Verification):
   - Added FREE/SILVER/GOLD aliases in /api/billing & /billing UI, ERP role translations across ar.ts/fr.ts/en.ts, and comprehensive E2E test suite src/__tests__/smart-erp.test.ts.
   - Verified 126/126 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint, and clean next build (79 routes) passing with 0 errors.
+---
+Task ID: v2.1-gemini-frontend-design-and-phase2-ui
+Agent: Antigravity
+Task: Apply gemini-frontend-design System, Wire Phase 2 ERP UI Drawers & Live Browser Visual QA Fixes
+
+Work Log:
+- Design System & Visual Craft (gemini-frontend-design):
+  - Upgraded src/app/globals.css and src/app/layout.tsx to cool architectural stone + deep marine cobalt OKLCH palette (WCAG AA contrast), tabular-nums numeric alignment, explicit property transitions, and prefers-reduced-motion compliance.
+  - Generated bespoke editorial workspace visual (public/images/smart-erp-hero.jpg) and redesigned src/app/page.tsx with full-bleed opening hero, connected multi-business vertical switcher, financial separation showcase, AI analyst preview, and FREE/SILVER/GOLD pricing (zero decorative eyebrow kickers, badges, or nested card cages).
+  - Refined PageHeader, StatCard, Card, Onboarding, and BusinessConfigPanel transitions and typography hierarchy.
+- Phase 2 Full UI Integration:
+  - Built InventoryErpDialog (src/components/erp/inventory-erp-dialog.tsx) mounted in /inventory for live Warehouses, Color/Size Variants, and Batch/Expiry lot management.
+  - Built SaleErpDialog (src/components/erp/sale-erp-dialog.tsx) mounted in /sales for Installment schedule selection/collection and Partial Returns & Exchanges.
+- Live Browser Desktop (1440x900) & Mobile (390x844) QA Fixes:
+  - Fixed Tailwind v4 RTL specificity bug in src/components/layout/sidebar.tsx (max-lg offscreen slide + rtl:lg:translate-x-0) so the desktop RTL sidebar is always visible.
+  - Fixed mobile header spacing and hero overlay stacking in src/app/page.tsx + RTL dir="ltr" bidi isolation for currency values.
+  - Fixed RTL barcode input alignment in src/app/(dashboard)/sales/page.tsx and added all 12 missing trilingual keys across ar.ts, fr.ts, and en.ts.
+- Verification: Verified 126/126 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), clean next build (79 routes), and live desktop/mobile browser QA.

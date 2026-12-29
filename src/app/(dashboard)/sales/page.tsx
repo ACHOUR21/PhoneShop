@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Barcode,
+  CalendarCheck,
   CreditCard,
   Lock,
   MessageCircle,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { SaleErpDialog } from "@/components/erp/sale-erp-dialog";
 import { ZReportDialog } from "@/components/shift/z-report-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -90,7 +92,7 @@ interface SaleRow {
   amountPaid: number;
   status: string;
   createdAt: string;
-  items: { id: string; name: string; quantity: number; unitPrice: number; total: number }[];
+  items: { id: string; productId?: string | null; name: string; quantity: number; unitPrice: number; total: number }[];
 }
 
 export default function SalesPage() {
@@ -108,6 +110,8 @@ export default function SalesPage() {
   const [taxRateOverride, setTaxRateOverride] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [amountPaid, setAmountPaid] = useState("");
+  const [installmentsCount, setInstallmentsCount] = useState("1");
+  const [erpSale, setErpSale] = useState<SaleRow | null>(null);
 
   // Custom item, quick customer & parked carts modals
   const [customOpen, setCustomOpen] = useState(false);
@@ -375,6 +379,7 @@ export default function SalesPage() {
         tax: taxNum,
         paymentMethod,
         amountPaid: paid,
+        installmentsCount: Number(installmentsCount) > 1 ? Number(installmentsCount) : undefined,
       }),
     });
     const d = await res.json();
@@ -386,6 +391,7 @@ export default function SalesPage() {
     setCart([]);
     setDiscount("0");
     setAmountPaid("");
+    setInstallmentsCount("1");
     setCustomerId("");
     setReceiptSaleId(d.sale.id);
     queryClient.invalidateQueries({ queryKey: ["sales"] });
@@ -517,13 +523,13 @@ export default function SalesPage() {
                   <Search className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input placeholder={t("common.search")} value={search} onChange={(e) => setSearch(e.target.value)} className="ps-9" />
                 </div>
-                <form onSubmit={handleBarcodeScan} className="relative">
-                  <Barcode className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <form onSubmit={handleBarcodeScan} className="relative" dir="ltr">
+                  <Barcode className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     placeholder={t("sales.scanSku")}
                     value={barcode}
                     onChange={(e) => setBarcode(e.target.value)}
-                    className="ps-9 font-mono"
+                    className="pl-9 font-mono"
                     dir="ltr"
                   />
                 </form>
@@ -663,9 +669,22 @@ export default function SalesPage() {
                   </Select>
                 </div>
               </div>
-              <div className="space-y-1">
-                <Label>{t("sales.amountPaid")}</Label>
-                <Input type="number" min="0" placeholder={String(total)} value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} />
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label>{t("sales.amountPaid")}</Label>
+                  <Input type="number" min="0" placeholder={String(total)} value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <Label>{t("erp.installments")}</Label>
+                  <Select value={installmentsCount} onChange={(e) => setInstallmentsCount(e.target.value)}>
+                    <option value="1">1 (فوري)</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="4">4</option>
+                    <option value="6">6</option>
+                    <option value="12">12</option>
+                  </Select>
+                </div>
               </div>
 
               <div className="space-y-1 rounded-lg bg-muted/50 p-3 text-sm">
@@ -744,6 +763,14 @@ export default function SalesPage() {
                         <div className="flex gap-1">
                           <Button size="icon-sm" variant="ghost" title={t("common.print")} onClick={() => setReceiptSaleId(s.id)}>
                             <Printer className="size-4" />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            title={`${t("erp.installments")} / ${t("erp.returns")}`}
+                            onClick={() => setErpSale(s)}
+                          >
+                            <CalendarCheck className="size-4 text-primary" />
                           </Button>
                           {canCreate && s.status === "PENDING" && (
                             <Button size="icon-sm" variant="ghost" title={t("repairs.recordPayment")} onClick={() => handleSettleBalance(s)}>
@@ -1027,6 +1054,7 @@ export default function SalesPage() {
       </Dialog>
 
       <ZReportDialog shiftId={zReportShiftId} onClose={() => setZReportShiftId(null)} />
+      <SaleErpDialog sale={erpSale} onClose={() => setErpSale(null)} products={products} />
     </div>
   );
 }

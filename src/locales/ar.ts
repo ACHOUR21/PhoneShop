@@ -817,6 +817,18 @@ const ar: Record<string, string> = {
   "ai.reorderSuggestions": "توصيات إعادة الشراء",
   "ai.anomalies": "التنبيهات والتغيرات غير الطبيعية",
   "ai.financialBrief": "ملخص الوضع المالي",
+  "common.reference": "المرجع",
+  "common.type": "النوع",
+  "common.amount": "المبلغ",
+  "erp.warehouses": "المخازن",
+  "erp.variants": "الألوان والمقاسات",
+  "erp.batches": "الدفعات والصلاحية",
+  "erp.installments": "الأقساط",
+  "erp.returns": "الإرجاع والاستبدال",
+  "saleStatus.COMPLETED": "مكتملة",
+  "saleStatus.PENDING": "قيد التحصيل / آجلة",
+  "saleStatus.CANCELLED": "ملغاة",
+  "saleStatus.REFUNDED": "مسترجعة",
 };
 
 export default ar;
