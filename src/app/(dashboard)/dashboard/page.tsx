@@ -229,6 +229,54 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {data.canViewDebts && (data.overdueInstallments?.length ?? 0) > 0 && (
+        <Card className="mt-4 border-amber-500/40">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="flex items-center gap-2 text-base text-amber-600">
+              <Clock className="size-4" />
+              {t("erp.installments")} ({data.overdueInstallmentsCount ?? data.overdueInstallments.length}) —{" "}
+              <span className="tabular-nums">{formatCurrency(data.overdueInstallmentsAmount ?? 0)}</span>
+            </CardTitle>
+            <Link href="/sales" className="text-xs text-primary hover:underline">
+              {t("dashboard.viewAll")}
+            </Link>
+          </CardHeader>
+          <CardContent className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-sm">
+            {data.overdueInstallments.map(
+              (inst: {
+                id: string;
+                installmentNo: number;
+                amount: number;
+                paidAmount: number;
+                dueDate: string;
+                sale?: { invoiceNumber: string; customer?: { name: string; phone?: string } | null } | null;
+              }) => {
+                const rem = Math.max(0, Number(inst.amount) - Number(inst.paidAmount));
+                return (
+                  <Link
+                    key={inst.id}
+                    href="/sales"
+                    className="flex items-center justify-between rounded-lg border p-2.5 hover:bg-accent/50"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-semibold text-primary" dir="ltr">
+                        {inst.sale?.invoiceNumber ?? "—"} #{inst.installmentNo}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {inst.sale?.customer?.name ?? "—"} · {formatDate(inst.dueDate)}
+                      </p>
+                    </div>
+                    <Badge variant="destructive" className="tabular-nums shrink-0">
+                      {formatCurrency(rem)}
+                    </Badge>
+                  </Link>
+                );
+              },
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>

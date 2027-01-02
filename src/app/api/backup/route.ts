@@ -76,6 +76,7 @@ export async function GET() {
     customRoles,
     customFieldDefinitions,
     tenantModules,
+    customerInteractions,
   ] = await Promise.all([
     supplierIds.length ? prisma.supplierPayment.findMany({ where: { supplierId: { in: supplierIds } } }) : Promise.resolve([]),
     prisma.supplierReturn.findMany({ where: { tenantId } }),
@@ -103,6 +104,7 @@ export async function GET() {
     prisma.customRole.findMany({ where: { tenantId } }),
     prisma.customFieldDefinition.findMany({ where: { tenantId } }),
     prisma.tenantModule.findMany({ where: { tenantId } }),
+    prisma.customerInteraction.findMany({ where: { tenantId } }),
   ]);
 
   await logAudit({
@@ -123,6 +125,7 @@ export async function GET() {
       settings,
       users,
       customers,
+      customerInteractions,
       suppliers,
       supplierPayments,
       supplierReturns,

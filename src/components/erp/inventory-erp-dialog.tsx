@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, CalendarClock, Plus, Trash2, Warehouse as WarehouseIcon } from "lucide-react";
+import { ArrowLeftRight, Boxes, CalendarClock, Plus, Trash2, Warehouse as WarehouseIcon } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -53,7 +53,7 @@ export function InventoryErpDialog({
   product: { id: string; name: string; sku: string; costPrice: number } | null;
   initialTab?: "variants" | "batches" | "warehouses";
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const canEdit = usePermission("inventory.edit");
   const qc = useQueryClient();
   const [tab, setTab] = useState<string>(product ? initialTab : "warehouses");
@@ -71,6 +71,12 @@ export function InventoryErpDialog({
   const [bExpiry, setBExpiry] = useState("");
   const [bQty, setBQty] = useState("10");
   const [bCost, setBCost] = useState("");
+
+  // Warehouse transfer form
+  const [trBatchId, setTrBatchId] = useState("");
+  const [trDestWh, setTrDestWh] = useState("");
+  const [trQty, setTrQty] = useState("1");
+  const [transferring, setTransferring] = useState(false);
 
   // Warehouse form
   const [wName, setWName] = useState("");
@@ -332,6 +338,69 @@ export function InventoryErpDialog({
                 )}
               </TableBody>
             </Table>
+
+            {canEdit && warehouses.length >= 2 && batches.length > 0 && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!trBatchId || !trDestWh || transferring) return;
+                  setTransferring(true);
+                  try {
+                    const res = await fetch("/api/warehouses/transfer", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        batchId: trBatchId,
+                        toWarehouseId: trDestWh,
+                        quantity: Number(trQty) || 1,
+                      }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                      toast.error(d.error ?? t("common.error"));
+                      return;
+                    }
+                    toast.success(
+                      language === "ar"
+                        ? `تم نقل ×${d.movedQuantity} إلى ${d.toWarehouseName}`
+                        : `Transferred ×${d.movedQuantity} → ${d.toWarehouseName}`,
+                    );
+                    setTrBatchId("");
+                    setTrDestWh("");
+                    setTrQty("1");
+                    qc.invalidateQueries({ queryKey: ["product-batches", product.id] });
+                    qc.invalidateQueries({ queryKey: ["batches-expiring"] });
+                  } finally {
+                    setTransferring(false);
+                  }
+                }}
+                className="grid gap-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3.5 sm:grid-cols-4"
+              >
+                <div className="sm:col-span-4 flex items-center gap-1.5 text-xs font-semibold text-primary">
+                  <ArrowLeftRight className="size-3.5" />
+                  {language === "ar" ? "تحويل دفعة بين المخازن" : language === "fr" ? "Transfert entre entrepôts" : "Inter-Warehouse Transfer"}
+                </div>
+                <Select value={trBatchId} onChange={(e) => setTrBatchId(e.target.value)} required>
+                  <option value="">{language === "ar" ? "اختر الدفعة" : "Select lot"}</option>
+                  {batches.filter((b) => b.quantity > 0).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.batchNumber} ({b.warehouse?.name ?? "Main"} · ×{b.quantity})
+                    </option>
+                  ))}
+                </Select>
+                <Select value={trDestWh} onChange={(e) => setTrDestWh(e.target.value)} required>
+                  <option value="">{language === "ar" ? "المخزن المستلم" : "Destination warehouse"}</option>
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>{w.name} ({w.code})</option>
+                  ))}
+                </Select>
+                <Input type="number" min="1" value={trQty} onChange={(e) => setTrQty(e.target.value)} dir="ltr" required />
+                <Button type="submit" size="sm" disabled={transferring || !trBatchId || !trDestWh}>
+                  <ArrowLeftRight className="size-3.5 me-1" />
+                  {language === "ar" ? "نقل" : "Transfer"}
+                </Button>
+              </form>
+            )}
           </TabsContent>
         )}
 

@@ -4,6 +4,7 @@ import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helper
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { assertTenantOwnership } from "@/lib/tenant";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 import { generateTicketNumber } from "@/lib/utils";
 
 const returnSchema = z.object({
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         });
       }
 
-      return tx.saleReturn.create({
+      const created = await tx.saleReturn.create({
         data: {
           tenantId: auth.tenantId,
           saleId: id,
@@ -127,6 +128,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           createdById: auth.userId,
         },
       });
+
+      if (type === "RETURN" && refundAmount > 0) {
+        await recordCashLedgerMovement(tx, {
+          tenantId: auth.tenantId,
+          branchName: sale.branch,
+          type: "SALE",
+          direction: "OUT",
+          amount: refundAmount,
+          paymentMethod: typeof body?.paymentMethod === "string" ? body.paymentMethod : sale.paymentMethod,
+          reference: returnNumber,
+          notes: `Return (${sale.invoiceNumber}): ${reason}`,
+          userId: auth.userId,
+        });
+      }
+
+      return created;
     });
 
     await logAudit({

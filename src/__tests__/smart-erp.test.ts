@@ -63,6 +63,10 @@ let expensesPOST: typeof import("@/app/api/expenses/route").POST;
 let supplierPaymentsPOST: typeof import("@/app/api/suppliers/[id]/payments/route").POST;
 let backupGET: typeof import("@/app/api/backup/route").GET;
 let cronMaintenancePOST: typeof import("@/app/api/cron/maintenance/route").POST;
+let customerInteractionsGET: typeof import("@/app/api/customers/[id]/interactions/route").GET;
+let customerInteractionsPOST: typeof import("@/app/api/customers/[id]/interactions/route").POST;
+let salePATCH: typeof import("@/app/api/sales/[id]/route").PATCH;
+let warehouseTransferPOST: typeof import("@/app/api/warehouses/transfer/route").POST;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -133,6 +137,11 @@ beforeAll(async () => {
   supplierPaymentsPOST = (await import("@/app/api/suppliers/[id]/payments/route")).POST;
   backupGET = (await import("@/app/api/backup/route")).GET;
   cronMaintenancePOST = (await import("@/app/api/cron/maintenance/route")).POST;
+  const ciRoute = await import("@/app/api/customers/[id]/interactions/route");
+  customerInteractionsGET = ciRoute.GET;
+  customerInteractionsPOST = ciRoute.POST;
+  salePATCH = (await import("@/app/api/sales/[id]/route")).PATCH;
+  warehouseTransferPOST = (await import("@/app/api/warehouses/transfer/route")).POST;
 });
 
 afterAll(async () => {
@@ -1166,5 +1175,122 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     ).json();
     expect(samiInstDeny.result.denied).toBe(true);
     expect(samiInstDeny.result.requiredPermission).toBe("debts.view");
+  });
+
+  it("12. Wave 2.7: CRM Communication Log, Sale Settlement/Return Treasury Sync, Inter-Warehouse Batch Transfer & Dashboard Overdue Installments", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // 1. CRM Communication Log (POST + GET + cross-tenant 404)
+    const intRes = await customerInteractionsPOST(
+      jsonReq(`http://localhost/api/customers/${groceryCustomerId}/interactions`, "POST", {
+        channel: "WHATSAPP",
+        direction: "OUTBOUND",
+        summary: "تذكير العميل بموعد تسديد القسط الثاني",
+        nextFollowUpAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      }),
+      { params: Promise.resolve({ id: groceryCustomerId }) },
+    );
+    expect(intRes.status).toBe(201);
+    const intList = await (
+      await customerInteractionsGET(new NextRequest(`http://localhost/api/customers/${groceryCustomerId}/interactions`), {
+        params: Promise.resolve({ id: groceryCustomerId }),
+      })
+    ).json();
+    expect(intList.data.length).toBe(1);
+    expect(intList.data[0].channel).toBe("WHATSAPP");
+
+    // 2. Sale Balance Settlement (+100) & Partial Cash Return (-160) -> live POS cash ledger sync
+    const liqBefore = (await (await treasuryGET()).json()).summary.totalLiquidity;
+
+    const settleRes = await salePATCH(
+      jsonReq(`http://localhost/api/sales/${installmentSaleId}`, "PATCH", {
+        action: "pay",
+        amount: 100,
+        paymentMethod: "cash",
+      }),
+      { params: Promise.resolve({ id: installmentSaleId }) },
+    );
+    expect(settleRes.status).toBe(200);
+
+    const partialRet = await returnsPOST(
+      jsonReq(`http://localhost/api/sales/${installmentSaleId}/returns`, "POST", {
+        type: "RETURN",
+        reason: "إرجاع عبوة حليب واحدة",
+        items: [{ productId: milkProductId, name: "حليب طازج 1 لتر", quantity: 1, unitPrice: 160 }],
+      }),
+      { params: Promise.resolve({ id: installmentSaleId }) },
+    );
+    expect(partialRet.status).toBe(201);
+
+    const liqAfter = (await (await treasuryGET()).json()).summary.totalLiquidity;
+    expect(liqAfter).toBe(liqBefore + 100 - 160);
+
+    // 3. Atomic Inter-Warehouse Batch Transfer (split 4 out of 10 from Cold Storage to Main Warehouse)
+    const whs = (await (await warehousesGET()).json()).data as { id: string; isDefault: boolean; name: string }[];
+    const mainWh = whs.find((w) => w.isDefault)!;
+    const coldBatch = await prisma.productBatch.findFirst({
+      where: { tenantId: groceryTenantId, productId: milkProductId, batchNumber: "LOT-2026-A1" },
+    });
+    expect(coldBatch).toBeTruthy();
+
+    const trfRes = await warehouseTransferPOST(
+      jsonReq("http://localhost/api/warehouses/transfer", "POST", {
+        batchId: coldBatch!.id,
+        toWarehouseId: mainWh.id,
+        quantity: 4,
+        notes: "تزويد واجهة العرض",
+      }),
+    );
+    expect(trfRes.status).toBe(201);
+    const trfJson = await trfRes.json();
+    expect(trfJson.reference.startsWith("WTRF-")).toBe(true);
+    expect(trfJson.movedQuantity).toBe(4);
+    expect(trfJson.remainingSourceQty).toBe(6);
+    expect(trfJson.destBatch.warehouseId).toBe(mainWh.id);
+    expect(trfJson.destBatch.quantity).toBe(4);
+
+    // Over-transfer must fail with 422
+    const overTrf = await warehouseTransferPOST(
+      jsonReq("http://localhost/api/warehouses/transfer", "POST", {
+        batchId: coldBatch!.id,
+        toWarehouseId: mainWh.id,
+        quantity: 99,
+      }),
+    );
+    expect(overTrf.status).toBe(422);
+
+    // 4. Dashboard Overdue Installments & Open Quotes (Owner sees them, Sami without debts.view gets null)
+    const ownerDash = await (await dashboardStatsGET()).json();
+    expect(ownerDash.overdueInstallmentsCount).toBeGreaterThanOrEqual(1);
+    expect(ownerDash.overdueInstallmentsAmount).toBeGreaterThan(0);
+    expect(ownerDash.openSalesQuotesCount).toBeGreaterThanOrEqual(1);
+
+    mockSession.current = {
+      user: { id: limitedCashierId, email: "sami@freshmart.dz", role: "CASHIER", name: "Sami", tenantId: groceryTenantId },
+    };
+    const samiDash = await (await dashboardStatsGET()).json();
+    expect(samiDash.overdueInstallmentsCount).toBeNull();
+    expect(samiDash.overdueInstallmentsAmount).toBeNull();
+    expect(samiDash.overdueInstallments.length).toBe(0);
+
+    // Cross-tenant security checks (Apparel owner blocked with 404)
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const crossInt = await customerInteractionsGET(
+      new NextRequest(`http://localhost/api/customers/${groceryCustomerId}/interactions`),
+      { params: Promise.resolve({ id: groceryCustomerId }) },
+    );
+    expect(crossInt.status).toBe(404);
+    const crossTrf = await warehouseTransferPOST(
+      jsonReq("http://localhost/api/warehouses/transfer", "POST", {
+        batchId: coldBatch!.id,
+        toWarehouseId: mainWh.id,
+        quantity: 1,
+      }),
+    );
+    expect(crossTrf.status).toBe(404);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, CreditCard, MessageCircle, Pencil, Printer, Wallet, Wrench } from "lucide-react";
+import { ArrowLeft, ArrowRight, CreditCard, MessageCircle, Pencil, Phone, Printer, Send, Wallet, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -10,14 +10,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input, Label, Textarea } from "@/components/ui/input";
+import { Input, Label, Select, Textarea } from "@/components/ui/input";
 import { Skeleton, StatCard } from "@/components/ui/misc";
 import { RepairStatusBadge, SaleStatusBadge } from "@/components/ui/status-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { usePermission } from "@/hooks/use-permission";
 import { useTranslation } from "@/hooks/use-translation";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 interface CustomerRepair {
   id: string;
@@ -220,8 +220,10 @@ export default function CustomerDetailPage() {
           </div>
 
           <CustomerTabs
+            customerId={id}
             customer={customer}
             tradeIns={tradeIns}
+            canEdit={canEdit}
             canPayRepair={canPayRepair}
             canPaySale={canPaySale}
             onSettleRepair={settleRepair}
@@ -277,32 +279,86 @@ export default function CustomerDetailPage() {
   );
 }
 
+interface InteractionRow {
+  id: string;
+  channel: string;
+  direction: string;
+  summary: string;
+  nextFollowUpAt?: string | null;
+  createdAt: string;
+  createdBy?: { name: string } | null;
+}
+
 function CustomerTabs({
+  customerId,
   customer,
   tradeIns,
+  canEdit,
   canPayRepair,
   canPaySale,
   onSettleRepair,
   onSettleSale,
 }: {
+  customerId: string;
   customer: { repairs: CustomerRepair[]; sales: CustomerSale[] };
   tradeIns: CustomerTradeIn[];
+  canEdit: boolean;
   canPayRepair: boolean;
   canPaySale: boolean;
   onSettleRepair: (r: CustomerRepair) => void;
   onSettleSale: (s: CustomerSale) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const [tab, setTab] = useState("repairs");
+  const [intForm, setIntForm] = useState({ channel: "PHONE", direction: "OUTBOUND", summary: "", nextFollowUpAt: "" });
+  const [savingInt, setSavingInt] = useState(false);
+
+  const { data: intData, refetch: refetchInteractions } = useQuery({
+    queryKey: ["customer-interactions", customerId],
+    queryFn: async () => (await fetch(`/api/customers/${customerId}/interactions`)).json(),
+  });
+
   const repairs = customer.repairs ?? [];
   const sales = customer.sales ?? [];
+  const interactions: InteractionRow[] = intData?.data ?? [];
+
+  async function logInteraction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!intForm.summary.trim() || savingInt) return;
+    setSavingInt(true);
+    try {
+      const res = await fetch(`/api/customers/${customerId}/interactions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel: intForm.channel,
+          direction: intForm.direction,
+          summary: intForm.summary,
+          nextFollowUpAt: intForm.nextFollowUpAt || null,
+        }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(t("common.error"), { description: d.error ?? "Failed" });
+        return;
+      }
+      toast.success(t("common.saved"));
+      setIntForm({ channel: "PHONE", direction: "OUTBOUND", summary: "", nextFollowUpAt: "" });
+      refetchInteractions();
+    } finally {
+      setSavingInt(false);
+    }
+  }
 
   return (
     <Tabs value={tab} onValueChange={setTab}>
-      <TabsList className="no-print">
+      <TabsList className="no-print flex-wrap h-auto">
         <TabsTrigger value="repairs">{t("customers.repairHistory")} ({repairs.length})</TabsTrigger>
         <TabsTrigger value="sales">{t("customers.purchaseHistory")} ({sales.length})</TabsTrigger>
         <TabsTrigger value="tradeins">{t("nav.tradeIns")} ({tradeIns.length})</TabsTrigger>
+        <TabsTrigger value="comms">
+          {language === "ar" ? "سجل التواصل" : language === "fr" ? "Communications" : "CRM Log"} ({interactions.length})
+        </TabsTrigger>
       </TabsList>
       <TabsContent value="repairs">
         <Table>
@@ -420,6 +476,99 @@ function CustomerTabs({
             )}
           </TableBody>
         </Table>
+      </TabsContent>
+      <TabsContent value="comms" className="space-y-4">
+        {canEdit && (
+          <form onSubmit={logInteraction} className="grid gap-3 rounded-xl border bg-muted/30 p-3 sm:grid-cols-3 no-print">
+            <div className="space-y-1">
+              <Label className="text-xs">{language === "ar" ? "قناة التواصل" : "Channel"}</Label>
+              <Select
+                value={intForm.channel}
+                onChange={(e) => setIntForm((f) => ({ ...f, channel: e.target.value }))}
+              >
+                <option value="PHONE">{language === "ar" ? "مكالمة هاتفية" : "Phone Call"}</option>
+                <option value="WHATSAPP">WhatsApp</option>
+                <option value="VISIT">{language === "ar" ? "زيارة للمحل" : "In-Store Visit"}</option>
+                <option value="EMAIL">{t("common.email")}</option>
+                <option value="NOTE">{language === "ar" ? "ملاحظة داخلية" : "Internal Note"}</option>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">{language === "ar" ? "الاتجاه" : "Direction"}</Label>
+              <Select
+                value={intForm.direction}
+                onChange={(e) => setIntForm((f) => ({ ...f, direction: e.target.value }))}
+              >
+                <option value="OUTBOUND">{language === "ar" ? "صادر (من المحل)" : "Outbound"}</option>
+                <option value="INBOUND">{language === "ar" ? "وارد (من العميل)" : "Inbound"}</option>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">{language === "ar" ? "متابعة قادمة (اختياري)" : "Follow-up Date"}</Label>
+              <Input
+                type="date"
+                value={intForm.nextFollowUpAt}
+                onChange={(e) => setIntForm((f) => ({ ...f, nextFollowUpAt: e.target.value }))}
+              />
+            </div>
+            <div className="sm:col-span-3 space-y-1">
+              <Label className="text-xs">{language === "ar" ? "ملخص التواصل *" : "Summary *"}</Label>
+              <div className="flex gap-2">
+                <Input
+                  value={intForm.summary}
+                  onChange={(e) => setIntForm((f) => ({ ...f, summary: e.target.value }))}
+                  placeholder={
+                    language === "ar"
+                      ? "مثال: تذكير بالرصيد المتبقي أو تأكيد جاهزية الطلب..."
+                      : "e.g., Reminded about balance or confirmed order readiness..."
+                  }
+                  required
+                />
+                <Button type="submit" size="sm" disabled={savingInt || !intForm.summary.trim()}>
+                  <Send className="size-4" />
+                  {t("common.save")}
+                </Button>
+              </div>
+            </div>
+          </form>
+        )}
+
+        <div className="space-y-2">
+          {interactions.map((item) => (
+            <div key={item.id} className="flex items-start justify-between gap-3 rounded-xl border p-3 text-sm">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="secondary" className="gap-1 text-[11px]">
+                    <Phone className="size-3" />
+                    {item.channel}
+                  </Badge>
+                  <Badge variant="outline" className="text-[10px]">
+                    {item.direction === "INBOUND"
+                      ? language === "ar"
+                        ? "وارد"
+                        : "Inbound"
+                      : language === "ar"
+                        ? "صادر"
+                        : "Outbound"}
+                  </Badge>
+                  {item.nextFollowUpAt && (
+                    <Badge variant="warning" className="text-[10px] tabular-nums">
+                      {language === "ar" ? "متابعة:" : "Follow-up:"} {formatDate(item.nextFollowUpAt)}
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-sm">{item.summary}</p>
+              </div>
+              <div className="shrink-0 text-end text-[11px] text-muted-foreground tabular-nums">
+                <p>{formatDateTime(item.createdAt)}</p>
+                {item.createdBy?.name && <p>{item.createdBy.name}</p>}
+              </div>
+            </div>
+          ))}
+          {interactions.length === 0 && (
+            <p className="py-8 text-center text-sm text-muted-foreground">{t("common.noResults")}</p>
+          )}
+        </div>
       </TabsContent>
     </Tabs>
   );

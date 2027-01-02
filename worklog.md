@@ -322,3 +322,22 @@ Work Log:
 - AI Business Assistant Expansion (src/lib/ai-analyst.ts & src/app/(dashboard)/ai-assistant/page.tsx):
   - Added 3 new RBAC-gated, DB-backed intents in AR/FR/EN: expiring_batches (inventory.view), overdue_installments (debts.view), and open_quotes (sales.view), plus matching quick prompt chips in /ai-assistant.
 - Verification: Expanded src/__tests__/smart-erp.test.ts (Test 11) + updated live liquidity checks; verified 131/131 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
+---
+Task ID: v2.7-crm-comms-refund-treasury-sync-warehouse-transfers-dashboard-installments
+Agent: Antigravity
+Task: CRM Communication Log, Sale Settlement/Refund/Return Treasury Sync, Atomic Inter-Warehouse Batch Transfers & Executive Dashboard Overdue Installments
+
+Work Log:
+- CRM Communication Log (Master Prompt §4F):
+  - Added CustomerInteraction model in prisma/schema.prisma and idempotent SQLite DDL/indexes/relations/delegate in src/lib/prisma.ts (channel: PHONE/WHATSAPP/VISIT/EMAIL/NOTE, direction: OUTBOUND/INBOUND, summary, nextFollowUpAt).
+  - Built tenant-isolated GET/POST /api/customers/[id]/interactions with AuditLog and exported customerInteractions in GET /api/backup.
+  - Added "سجل التواصل" (CRM Communication Log) tab inside Customer 360° profile (src/app/(dashboard)/customers/[id]/page.tsx) with quick logging form and chronological timeline.
+- Complete Sales Treasury Ledger Sync (Master Prompt §4B & §4G):
+  - Wired recordCashLedgerMovement into PATCH /api/sales/[id] (cash IN on credit balance settlements, cash OUT on full cash refunds/cancellations) and POST /api/sales/[id]/returns (cash OUT on partial cash returns), ensuring 100% end-to-end POS cash register reconciliation.
+- Atomic Inter-Warehouse Batch Transfers (Master Prompt §4D):
+  - Built POST /api/warehouses/transfer splitting or relocating ProductBatch quantities between active tenant warehouses inside $transaction, merging matching destination lots, logging StockMovement (TRANSFER) and AuditLog, with insufficient-stock (422) and cross-tenant (404) guards.
+  - Added inline Inter-Warehouse Transfer control inside InventoryErpDialog (src/components/erp/inventory-erp-dialog.tsx).
+- Executive Dashboard Overdue Installments & Open Quotes (Master Prompt §4A):
+  - Added overdueInstallmentsCount, overdueInstallmentsAmount, overdueInstallments (strictly gated behind debts.view), and openSalesQuotesCount/Total to GET /api/dashboard/stats.
+  - Rendered actionable Overdue Installments alert card in src/app/(dashboard)/dashboard/page.tsx.
+- Verification: Expanded src/__tests__/smart-erp.test.ts (Test 12); verified 132/132 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.

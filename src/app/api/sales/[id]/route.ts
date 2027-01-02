@@ -4,6 +4,7 @@ import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { getShopSettings } from "@/lib/settings";
 import { assertTenantOwnership } from "@/lib/tenant";
+import { recordCashLedgerMovement } from "@/lib/treasury-sync";
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const auth = await requirePermissionApi("sales.view");
@@ -86,11 +87,28 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
           }
         }
 
-        return tx.sale.update({
+        const reversed = await tx.sale.update({
           where: { id },
           data: { status: targetStatus, refundReason: reason, refundedAt: new Date() },
           include: { items: true },
         });
+
+        const cashOut = Math.min(Number(sale.amountPaid) || 0, Number(sale.total) || 0);
+        if (cashOut > 0) {
+          await recordCashLedgerMovement(tx, {
+            tenantId: auth.tenantId,
+            branchName: sale.branch,
+            type: "SALE",
+            direction: "OUT",
+            amount: cashOut,
+            paymentMethod: sale.paymentMethod,
+            reference: `${sale.invoiceNumber}-REF`,
+            notes: `${targetStatus}: ${reason}`,
+            userId: auth.userId,
+          });
+        }
+
+        return reversed;
       });
 
       await logAudit({
@@ -118,6 +136,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const { id } = await params;
     const amount = Number(body?.amount) || 0;
+    const paymentMethod = typeof body?.paymentMethod === "string" ? body.paymentMethod : "cash";
     if (amount <= 0) return fail("Payment amount must be greater than 0", 422);
 
     const sale = await prisma.sale.findUnique({ where: { id } });
@@ -127,9 +146,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const nextPaid = Number(sale.amountPaid) + amount;
     const nextStatus = nextPaid >= Number(sale.total) ? "COMPLETED" : "PENDING";
 
-    const updated = await prisma.sale.update({
-      where: { id },
-      data: { amountPaid: nextPaid, status: nextStatus },
+    const updated = await prisma.$transaction(async (tx) => {
+      const saved = await tx.sale.update({
+        where: { id },
+        data: { amountPaid: nextPaid, status: nextStatus },
+      });
+      await recordCashLedgerMovement(tx, {
+        tenantId: auth.tenantId,
+        branchName: sale.branch,
+        type: "SALE",
+        direction: "IN",
+        amount,
+        paymentMethod,
+        reference: `${sale.invoiceNumber}-BAL`,
+        notes: `Balance settlement (${sale.invoiceNumber})`,
+        userId: auth.userId,
+      });
+      return saved;
     });
     return ok({ sale: updated });
   }

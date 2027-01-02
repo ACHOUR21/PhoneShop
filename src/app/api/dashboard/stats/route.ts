@@ -161,6 +161,8 @@ export async function GET() {
     cashRegisters,
     pendingSalesAll,
     expiringBatches,
+    overdueInstallmentsRaw,
+    openSalesQuotes,
   ] = await Promise.all([
     prisma.repair.findMany({
       where: {
@@ -221,6 +223,16 @@ export async function GET() {
     prisma.productBatch.findMany({
       where: { ...tenantFilter, quantity: { gt: 0 }, expiryDate: { lte: in30Days } },
       select: { id: true },
+    }),
+    prisma.saleInstallment.findMany({
+      where: { ...tenantFilter, status: { in: ["PENDING", "PARTIAL", "OVERDUE"] }, dueDate: { lt: now } },
+      include: { sale: { select: { invoiceNumber: true, customer: { select: { name: true, phone: true } } } } },
+      orderBy: { dueDate: "asc" },
+      take: 10,
+    }),
+    prisma.salesQuote.findMany({
+      where: { ...tenantFilter, status: { in: ["DRAFT", "SENT", "ACCEPTED"] } },
+      select: { id: true, total: true },
     }),
   ]);
 
@@ -325,6 +337,11 @@ export async function GET() {
   }
 
   const lowStockItems = products.filter((p) => p.quantity <= p.minQuantity);
+  const overdueInstallmentsAmount = overdueInstallmentsRaw.reduce(
+    (s, inst) => s + Math.max(0, (Number(inst.amount) || 0) - (Number(inst.paidAmount) || 0)),
+    0,
+  );
+  const openSalesQuotesTotal = openSalesQuotes.reduce((s, q) => s + (Number(q.total) || 0), 0);
 
   return ok({
     revenueMonth,
@@ -344,6 +361,11 @@ export async function GET() {
     treasuryLiquidity,
     customerReceivables: canViewDebts ? customerReceivables : null,
     supplierPayables: canViewDebts ? (supplierAgg._sum.balance ?? 0) : null,
+    overdueInstallmentsCount: canViewDebts ? overdueInstallmentsRaw.length : null,
+    overdueInstallmentsAmount: canViewDebts ? overdueInstallmentsAmount : null,
+    overdueInstallments: canViewDebts ? overdueInstallmentsRaw.slice(0, 5) : [],
+    openSalesQuotesCount: openSalesQuotes.length,
+    openSalesQuotesTotal,
     expiringBatchesCount: expiringBatches.length,
     branchPerformance: Array.from(branchMap.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 8),
     employeePerformance: Array.from(empMap.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 6),

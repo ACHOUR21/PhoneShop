@@ -427,6 +427,13 @@ function migrate(db: DatabaseSync) {
       notes TEXT, createdById TEXT REFERENCES User(id),
       createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS CustomerInteraction (
+      id TEXT PRIMARY KEY, tenantId TEXT NOT NULL DEFAULT 'default-tenant',
+      customerId TEXT NOT NULL REFERENCES Customer(id) ON DELETE CASCADE,
+      channel TEXT NOT NULL DEFAULT 'PHONE', direction TEXT NOT NULL DEFAULT 'OUTBOUND',
+      summary TEXT NOT NULL, nextFollowUpAt TEXT,
+      createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_branch_tenant ON Branch(tenantId);
@@ -446,6 +453,8 @@ function migrate(db: DatabaseSync) {
     CREATE INDEX IF NOT EXISTS idx_supplier_ret_tenant ON SupplierReturn(tenantId);
     CREATE INDEX IF NOT EXISTS idx_supplier_ret_sup ON SupplierReturn(supplierId);
     CREATE INDEX IF NOT EXISTS idx_sales_quote_tenant ON SalesQuote(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_cust_int_tenant ON CustomerInteraction(tenantId);
+    CREATE INDEX IF NOT EXISTS idx_cust_int_cust ON CustomerInteraction(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_customer ON Repair(customerId);
     CREATE INDEX IF NOT EXISTS idx_repair_status ON Repair(status);
     CREATE INDEX IF NOT EXISTS idx_repair_part_repair ON RepairPart(repairId);
@@ -724,6 +733,16 @@ const MODELS: Record<string, ModelDef> = {
     table: "SalesQuote",
     pk: "id",
     dates: ["validUntil", "createdAt", "updatedAt"],
+    bools: [],
+    relations: {
+      customer: { model: "customer", fk: "customerId", many: false },
+      createdBy: { model: "user", fk: "createdById", many: false },
+    },
+  },
+  customerInteraction: {
+    table: "CustomerInteraction",
+    pk: "id",
+    dates: ["nextFollowUpAt", "createdAt"],
     bools: [],
     relations: {
       customer: { model: "customer", fk: "customerId", many: false },
@@ -1581,6 +1600,7 @@ export const prisma = {
   aiQueryLog: delegate("aiQueryLog"),
   supplierReturn: delegate("supplierReturn"),
   salesQuote: delegate("salesQuote"),
+  customerInteraction: delegate("customerInteraction"),
 
   async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
     const db = getDb();
