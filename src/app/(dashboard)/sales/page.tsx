@@ -7,6 +7,7 @@ import {
   CreditCard,
   FileText,
   Lock,
+  Mail,
   MessageCircle,
   Minus,
   PauseCircle,
@@ -140,6 +141,8 @@ export default function SalesPage() {
   const [salesStatus, setSalesStatus] = useState("");
   const [salesPage, setSalesPage] = useState(1);
   const [receiptSaleId, setReceiptSaleId] = useState<string | null>(null);
+  const [receiptEmail, setReceiptEmail] = useState("");
+  const [sendingEmail, setSendingEmail] = useState(false);
   const [refundSale, setRefundSale] = useState<SaleRow | null>(null);
   const [refundReason, setRefundReason] = useState("");
 
@@ -1098,8 +1101,60 @@ export default function SalesPage() {
             {receiptShop?.receipt_footer && (
               <p className="text-center text-xs text-muted-foreground border-t pt-2">{receiptShop.receipt_footer}</p>
             )}
+            <div className="no-print flex items-center gap-2 border-t pt-2.5">
+              <Input
+                type="email"
+                dir="ltr"
+                value={receiptEmail}
+                onChange={(e) => setReceiptEmail(e.target.value)}
+                placeholder={receiptSale.customer?.email || "client@example.com"}
+                className="h-8 flex-1 text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={sendingEmail}
+                onClick={async () => {
+                  const target = (receiptEmail || receiptSale.customer?.email || "").trim();
+                  if (!target) {
+                    toast.error("يرجى إدخال البريد الإلكتروني للعميل");
+                    return;
+                  }
+                  setSendingEmail(true);
+                  try {
+                    const res = await fetch(`/api/sales/${receiptSale.id}/send-email`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ to: target, lang: language }),
+                    });
+                    const d = await res.json().catch(() => ({}));
+                    if (!res.ok) {
+                      toast.error(d.error || t("common.error"));
+                      return;
+                    }
+                    toast.success(`تم إرسال الفاتورة إلى ${target}`);
+                  } finally {
+                    setSendingEmail(false);
+                  }
+                }}
+              >
+                <Mail className="size-3.5" />
+                إرسال بالبريد
+              </Button>
+            </div>
             <DialogFooter className="no-print">
               <Button variant="outline" onClick={() => setReceiptSaleId(null)}>{t("common.close")}</Button>
+              <a
+                href={`/api/sales/${receiptSale.id}/pdf?print=1&lang=${language}`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <Button type="button" variant="outline">
+                  <FileText className="size-4" />
+                  PDF
+                </Button>
+              </a>
               {(() => {
                 const waUrl = buildWhatsAppUrl(
                   receiptSale.customer?.phone,

@@ -11,6 +11,7 @@ import { calculateRepairPricing } from "@/lib/repair-pricing";
 export type AiIntent =
   | "top_profitable_products"
   | "reorder_suggestions"
+  | "demand_forecast"
   | "dead_stock"
   | "customer_debts"
   | "financial_summary"
@@ -32,6 +33,9 @@ export interface AiAnalysisResult {
 
 export function detectAiIntent(prompt: string): AiIntent {
   const q = prompt.toLowerCase();
+  if (/(توقّ?ع.*طلب|تنبؤ|forecast|prévision|demand|معدل.*البيع|نفاد.*المتوقع|30.*60|60.*90)/.test(q)) {
+    return "demand_forecast";
+  }
   if (/(عروض.*سعر|عروض.*الأسعار|عرض.*سعر|فاتورة.*شكلية|devis|proforma|open.*quote|sales.*quote)/.test(q)) {
     return "open_quotes";
   }
@@ -80,6 +84,95 @@ export async function runErpAiQuery(opts: {
   const now = new Date();
   const since30d = new Date(now.getTime() - 30 * 86_400_000);
   const since60d = new Date(now.getTime() - 60 * 86_400_000);
+  const since90d = new Date(now.getTime() - 90 * 86_400_000);
+
+  if (intent === "demand_forecast") {
+    if (!can("inventory.view")) {
+      return {
+        intent,
+        denied: true,
+        requiredPermission: "inventory.view",
+        answer: "لا تملك صلاحية الاطلاع على المخزون لتوقع الطلب (`inventory.view`).",
+        metrics: [],
+      };
+    }
+    const [products, sales90] = await Promise.all([
+      prisma.product.findMany({ where: { tenantId } }),
+      prisma.sale.findMany({
+        where: { tenantId, status: { in: ["COMPLETED", "PENDING"] }, createdAt: { gte: since90d } },
+        include: { items: true },
+      }),
+    ]);
+
+    const sold30 = new Map<string, number>();
+    const sold90 = new Map<string, number>();
+    for (const s of sales90) {
+      const isRecent30 = new Date(s.createdAt).getTime() >= since30d.getTime();
+      for (const it of (s.items ?? []) as { productId?: string | null; quantity: number }[]) {
+        if (!it.productId) continue;
+        const qty = Number(it.quantity ?? 0);
+        sold90.set(it.productId, (sold90.get(it.productId) ?? 0) + qty);
+        if (isRecent30) {
+          sold30.set(it.productId, (sold30.get(it.productId) ?? 0) + qty);
+        }
+      }
+    }
+
+    const forecasts = products
+      .map((p) => {
+        const q30 = sold30.get(p.id) ?? 0;
+        const q90 = sold90.get(p.id) ?? 0;
+        const daily30 = q30 / 30;
+        const daily90 = q90 / 90;
+        const weightedDaily = 0.65 * daily30 + 0.35 * daily90;
+        const proj30 = Math.ceil(weightedDaily * 30);
+        const proj60 = Math.ceil(weightedDaily * 60);
+        const proj90 = Math.ceil(weightedDaily * 90);
+        const currentQty = Number(p.quantity ?? 0);
+        const dos = weightedDaily > 0 ? Math.floor(currentQty / weightedDaily) : 999;
+        const recommendedReorder = Math.max(0, Math.ceil(proj30 * 1.15) - currentQty);
+        return {
+          name: p.name,
+          currentQty,
+          proj30,
+          proj60,
+          proj90,
+          dos,
+          recommendedReorder,
+          estCost: recommendedReorder * Number(p.costPrice ?? 0),
+        };
+      })
+      .filter((f) => f.proj30 > 0 || f.currentQty <= 2)
+      .sort((a, b) => a.dos - b.dos || b.proj30 - a.proj30)
+      .slice(0, 12);
+
+    const urgentCount = forecasts.filter((f) => f.dos <= 14 && f.proj30 > 0).length;
+    const totalProj30 = forecasts.reduce((s, f) => s + f.proj30, 0);
+    const totalBudget = forecasts.reduce((s, f) => s + f.estCost, 0);
+
+    return {
+      intent,
+      answer:
+        forecasts.length > 0
+          ? `توقّع الطلب (مرجّح 65% لآخر 30 يومًا و35% لآخر 90 يومًا): إجمالي الطلب المتوقع خلال 30 يومًا هو ${totalProj30} وحدة، مع ${urgentCount} منتج(ات) معرضة للنفاد خلال 14 يومًا بميزانية تموين مقترحة ${fmt(totalBudget)}.`
+          : "لا توجد بيانات مبيعات كافية خلال آخر 90 يومًا لتوليد توقعات الطلب.",
+      metrics: [
+        { label: "الطلب المتوقع (30 يوم)", value: `${totalProj30} وحدة` },
+        { label: "منتجات مهددة بالنفاد (≤14 يوم)", value: String(urgentCount) },
+        { label: "ميزانية التموين المقترحة", value: fmt(totalBudget) },
+      ],
+      columns: ["المنتج", "المتوفر", "توقع 30 يوم", "توقع 60 يوم", "توقع 90 يوم", "أيام التغطية", "كمية الطلب المقترحة"],
+      rows: forecasts.map((f) => [
+        f.name,
+        f.currentQty,
+        f.proj30,
+        f.proj60,
+        f.proj90,
+        f.dos >= 999 ? "∞" : `${f.dos} يوم`,
+        f.recommendedReorder,
+      ]),
+    };
+  }
 
   if (intent === "top_profitable_products") {
     if (!can("profits.view")) {

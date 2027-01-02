@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CheckCircle2, Clock, Crown, ShieldCheck, Store, Wallet, XCircle } from "lucide-react";
+import { Building2, CheckCircle2, Clock, Crown, Save, ShieldCheck, Sliders, Store, Wallet, XCircle } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -42,10 +42,23 @@ interface PendingInvoiceRow {
   tenant?: { id: string; name: string; slug: string } | null;
 }
 
+interface AdminPlanRow {
+  code: string;
+  tierAlias: string;
+  monthlyPriceDzd: number;
+  yearlyPriceDzd: number;
+  trialDays: number;
+  maxBranches: number | null;
+  maxUsers: number | null;
+  maxMonthlyRepairs: number | null;
+}
+
 export default function SuperAdminPage() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
+  const [planDrafts, setPlanDrafts] = useState<Record<string, Partial<AdminPlanRow>>>({});
+  const [savingPlan, setSavingPlan] = useState<string | null>(null);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["admin-tenants"],
@@ -55,6 +68,52 @@ export default function SuperAdminPage() {
       return res.json();
     },
   });
+
+  const { data: plansData } = useQuery({
+    queryKey: ["admin-plans"],
+    queryFn: async () => {
+      const res = await fetch("/api/admin/plans");
+      if (!res.ok) return { plans: [] };
+      return res.json() as Promise<{ plans: AdminPlanRow[] }>;
+    },
+  });
+
+  async function savePlanConfig(plan: AdminPlanRow) {
+    const draft = { ...plan, ...(planDrafts[plan.code] ?? {}) };
+    setSavingPlan(plan.code);
+    try {
+      const res = await fetch("/api/admin/plans", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: plan.code,
+          monthlyPriceDzd: Number(draft.monthlyPriceDzd),
+          yearlyPriceDzd: Number(draft.yearlyPriceDzd),
+          trialDays: Number(draft.trialDays),
+          maxBranches: draft.maxBranches === null || String(draft.maxBranches) === "" ? null : Number(draft.maxBranches),
+          maxUsers: draft.maxUsers === null || String(draft.maxUsers) === "" ? null : Number(draft.maxUsers),
+          maxMonthlyRepairs:
+            draft.maxMonthlyRepairs === null || String(draft.maxMonthlyRepairs) === ""
+              ? null
+              : Number(draft.maxMonthlyRepairs),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || t("common.error"));
+        return;
+      }
+      toast.success(t("common.saved"));
+      setPlanDrafts((prev) => {
+        const next = { ...prev };
+        delete next[plan.code];
+        return next;
+      });
+      queryClient.invalidateQueries({ queryKey: ["admin-plans"] });
+    } finally {
+      setSavingPlan(null);
+    }
+  }
 
   async function updateTenant(tenantId: string, body: Record<string, unknown>) {
     const res = await fetch("/api/admin/tenants", {
@@ -102,6 +161,7 @@ export default function SuperAdminPage() {
   const pendingInvoices: PendingInvoiceRow[] = (data?.invoices ?? []).filter(
     (inv: PendingInvoiceRow) => inv.status === "PENDING",
   );
+  const plans: AdminPlanRow[] = plansData?.plans ?? [];
 
   async function runMaintenance() {
     const res = await fetch("/api/cron/maintenance", { method: "POST" });
@@ -178,7 +238,7 @@ export default function SuperAdminPage() {
                     <TableCell className="font-mono text-xs" dir="ltr">{inv.invoiceNumber}</TableCell>
                     <TableCell className="text-xs font-medium">{inv.tenant?.name ?? "—"}</TableCell>
                     <TableCell className="text-xs font-semibold">{inv.planCode} ({inv.billingCycle})</TableCell>
-                    <TableCell className="text-xs font-bold">{formatCurrency(inv.amount)}</TableCell>
+                    <TableCell className="text-xs font-bold tabular-nums">{formatCurrency(inv.amount)}</TableCell>
                     <TableCell className="font-mono text-xs" dir="ltr">
                       {inv.paymentMethod.toUpperCase()} · {inv.proofReference ?? "—"}
                     </TableCell>
@@ -197,6 +257,117 @@ export default function SuperAdminPage() {
                     </TableCell>
                   </TableRow>
                 ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Dynamic SaaS Plans Pricing, Trial & Quotas Editor */}
+      {plans.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Sliders className="size-4 text-primary" />
+              إدارة الخطط والأسعار والحدود
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t("saas.plan")}</TableHead>
+                  <TableHead>شهري (DZD)</TableHead>
+                  <TableHead>سنوي (DZD)</TableHead>
+                  <TableHead>أيام التجربة</TableHead>
+                  <TableHead>حد الفروع</TableHead>
+                  <TableHead>حد المستخدمين</TableHead>
+                  <TableHead>{t("common.actions")}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {plans.map((p) => {
+                  const merged = { ...p, ...(planDrafts[p.code] ?? {}) };
+                  const setField = (k: keyof AdminPlanRow, v: number | null) =>
+                    setPlanDrafts((prev) => ({
+                      ...prev,
+                      [p.code]: { ...(prev[p.code] ?? {}), [k]: v },
+                    }));
+                  return (
+                    <TableRow key={p.code}>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline">{p.tierAlias}</Badge>
+                          <span className="font-mono text-xs text-muted-foreground">{p.code}</span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          type="number"
+                          min="0"
+                          dir="ltr"
+                          className="h-8 w-28 tabular-nums text-xs"
+                          value={merged.monthlyPriceDzd}
+                          onChange={(e) => setField("monthlyPriceDzd", Math.max(0, Number(e.target.value) || 0))}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          type="number"
+                          min="0"
+                          dir="ltr"
+                          className="h-8 w-28 tabular-nums text-xs"
+                          value={merged.yearlyPriceDzd}
+                          onChange={(e) => setField("yearlyPriceDzd", Math.max(0, Number(e.target.value) || 0))}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          type="number"
+                          min="0"
+                          max="90"
+                          dir="ltr"
+                          className="h-8 w-20 tabular-nums text-xs"
+                          value={merged.trialDays}
+                          onChange={(e) => setField("trialDays", Math.max(0, Math.min(90, Number(e.target.value) || 0)))}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          type="number"
+                          min="1"
+                          dir="ltr"
+                          placeholder="∞"
+                          className="h-8 w-20 tabular-nums text-xs"
+                          value={merged.maxBranches ?? ""}
+                          onChange={(e) => setField("maxBranches", e.target.value === "" ? null : Number(e.target.value))}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Input
+                          type="number"
+                          min="1"
+                          dir="ltr"
+                          placeholder="∞"
+                          className="h-8 w-20 tabular-nums text-xs"
+                          value={merged.maxUsers ?? ""}
+                          onChange={(e) => setField("maxUsers", e.target.value === "" ? null : Number(e.target.value))}
+                        />
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={savingPlan === p.code}
+                          onClick={() => savePlanConfig(p)}
+                        >
+                          <Save className="size-3.5" />
+                          {t("common.save")}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </CardContent>
@@ -255,7 +426,7 @@ export default function SuperAdminPage() {
                     </Badge>
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
+                    <span className="inline-flex items-center gap-1 tabular-nums">
                       <Building2 className="size-3" /> {tn.counts.branches} · {tn.counts.users}u · {tn.counts.repairs}r
                     </span>
                   </TableCell>

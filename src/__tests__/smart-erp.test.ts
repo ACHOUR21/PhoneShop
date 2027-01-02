@@ -68,6 +68,10 @@ let customerInteractionsPOST: typeof import("@/app/api/customers/[id]/interactio
 let salePATCH: typeof import("@/app/api/sales/[id]/route").PATCH;
 let warehouseTransferPOST: typeof import("@/app/api/warehouses/transfer/route").POST;
 let exportModuleGET: typeof import("@/app/api/export/[module]/route").GET;
+let adminPlansGET: typeof import("@/app/api/admin/plans/route").GET;
+let adminPlansPATCH: typeof import("@/app/api/admin/plans/route").PATCH;
+let salePdfGET: typeof import("@/app/api/sales/[id]/pdf/route").GET;
+let saleSendEmailPOST: typeof import("@/app/api/sales/[id]/send-email/route").POST;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -144,6 +148,11 @@ beforeAll(async () => {
   salePATCH = (await import("@/app/api/sales/[id]/route")).PATCH;
   warehouseTransferPOST = (await import("@/app/api/warehouses/transfer/route")).POST;
   exportModuleGET = (await import("@/app/api/export/[module]/route")).GET;
+  const apRoute = await import("@/app/api/admin/plans/route");
+  adminPlansGET = apRoute.GET;
+  adminPlansPATCH = apRoute.PATCH;
+  salePdfGET = (await import("@/app/api/sales/[id]/pdf/route")).GET;
+  saleSendEmailPOST = (await import("@/app/api/sales/[id]/send-email/route")).POST;
 });
 
 afterAll(async () => {
@@ -1369,5 +1378,102 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     expect(auditEntry?.ip).toBe("41.107.22.15");
     expect(auditEntry?.beforeValue).toContain("4");
     expect(auditEntry?.afterValue).toContain("5");
+  });
+
+  it("14. Wave 2.9: Dynamic SaaS Plan Pricing/Trial DB Config, AI Demand Forecasting (30/60/90d), Branded Invoice PDF & Honest Email Dispatch", async () => {
+    // 1. Non-super-admin MUST get 403 on /api/admin/plans
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+    const forbiddenPlans = await adminPlansGET();
+    expect(forbiddenPlans.status).toBe(403);
+
+    // 2. Super-Admin updates PRO/SILVER monthly price to 4200 DZD & trialDays to 21
+    mockSession.current = {
+      user: {
+        id: groceryOwnerId,
+        email: "super@phoneshop.dz",
+        role: "ADMIN",
+        name: "Super Admin",
+        tenantId: groceryTenantId,
+        isSuperAdmin: true,
+      },
+    };
+    const patchPlanRes = await adminPlansPATCH(
+      jsonReq("http://localhost/api/admin/plans", "PATCH", {
+        code: "SILVER",
+        monthlyPriceDzd: 4200,
+        yearlyPriceDzd: 42000,
+        trialDays: 21,
+      }),
+    );
+    expect(patchPlanRes.status).toBe(200);
+    const patchPlanJson = await patchPlanRes.json();
+    expect(patchPlanJson.plan.code).toBe("PRO");
+    expect(patchPlanJson.plan.monthlyPriceDzd).toBe(4200);
+    expect(patchPlanJson.plan.trialDays).toBe(21);
+
+    // Billing invoice for SILVER MUST now use dynamic 4200 DZD price!
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+    const dynBillRes = await billingPOST(
+      jsonReq("http://localhost/api/billing", "POST", {
+        planCode: "SILVER",
+        billingCycle: "MONTHLY",
+        paymentMethod: "baridimob",
+        proofReference: "BM-DYN-4200",
+      }),
+    );
+    expect(dynBillRes.status).toBe(201);
+    const dynBillJson = await dynBillRes.json();
+    expect(dynBillJson.invoice.amount).toBe(4200);
+
+    // 3. AI Demand Forecasting (30/60/90d weighted velocity + Days-of-Stock) & RBAC gate
+    const forecastRes = await aiAskPOST(
+      jsonReq("http://localhost/api/ai/ask", "POST", {
+        prompt: "توقّع الطلب والمخزون لـ 30 و60 يوماً القادمة",
+      }),
+    );
+    expect(forecastRes.status).toBe(200);
+    const forecastJson = await forecastRes.json();
+    expect(forecastJson.result.intent).toBe("demand_forecast");
+    expect(forecastJson.result.columns).toContain("توقع 30 يوم");
+    expect(forecastJson.result.columns).toContain("توقع 60 يوم");
+    expect(forecastJson.result.columns).toContain("أيام التغطية");
+
+    // 4. Branded Invoice PDF HTML Document + cross-tenant 404 guard
+    const pdfRes = await salePdfGET(
+      new NextRequest(`http://localhost/api/sales/${installmentSaleId}/pdf?print=1`),
+      { params: Promise.resolve({ id: installmentSaleId }) },
+    );
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get("content-type")).toContain("text/html");
+    const pdfHtml = await pdfRes.text();
+    expect(pdfHtml).toContain("<!DOCTYPE html>");
+    expect(pdfHtml).toContain("window.print()");
+
+    // 5. Honest Email Dispatch: when RESEND_API_KEY & SMTP_WEBHOOK_URL are unset -> HTTP 422 { configured: false }
+    delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_WEBHOOK_URL;
+    const emailRes = await saleSendEmailPOST(
+      jsonReq(`http://localhost/api/sales/${installmentSaleId}/send-email`, "POST", {
+        to: "client@freshmart.dz",
+      }),
+      { params: Promise.resolve({ id: installmentSaleId }) },
+    );
+    expect(emailRes.status).toBe(422);
+    const emailJson = await emailRes.json();
+    expect(emailJson.configured).toBe(false);
+
+    // Cross-tenant PDF access MUST be blocked with 404
+    mockSession.current = {
+      user: { id: apparelOwnerId, email: "lina@modestyle.dz", role: "OWNER", name: "Lina", tenantId: apparelTenantId },
+    };
+    const crossPdf = await salePdfGET(
+      new NextRequest(`http://localhost/api/sales/${installmentSaleId}/pdf`),
+      { params: Promise.resolve({ id: installmentSaleId }) },
+    );
+    expect(crossPdf.status).toBe(404);
   });
 });

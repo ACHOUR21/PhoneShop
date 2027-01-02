@@ -434,6 +434,13 @@ function migrate(db: DatabaseSync) {
       summary TEXT NOT NULL, nextFollowUpAt TEXT,
       createdById TEXT REFERENCES User(id), createdAt TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS SaasPlanConfig (
+      id TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE,
+      monthlyPriceDzd REAL NOT NULL DEFAULT 0, yearlyPriceDzd REAL NOT NULL DEFAULT 0,
+      trialDays INTEGER NOT NULL DEFAULT 14,
+      maxBranches INTEGER, maxUsers INTEGER, maxMonthlyRepairs INTEGER,
+      updatedAt TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS Setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
     CREATE INDEX IF NOT EXISTS idx_branch_tenant ON Branch(tenantId);
@@ -751,6 +758,13 @@ const MODELS: Record<string, ModelDef> = {
       customer: { model: "customer", fk: "customerId", many: false },
       createdBy: { model: "user", fk: "createdById", many: false },
     },
+  },
+  saasPlanConfig: {
+    table: "SaasPlanConfig",
+    pk: "id",
+    dates: ["updatedAt"],
+    bools: [],
+    relations: {},
   },
   branch: {
     table: "Branch",
@@ -1604,6 +1618,7 @@ export const prisma = {
   supplierReturn: delegate("supplierReturn"),
   salesQuote: delegate("salesQuote"),
   customerInteraction: delegate("customerInteraction"),
+  saasPlanConfig: delegate("saasPlanConfig"),
 
   async $transaction<T>(fn: (tx: typeof prisma) => Promise<T>): Promise<T> {
     const db = getDb();

@@ -358,3 +358,20 @@ Work Log:
   - Added Supplier.customValuesJson & Repair.customValuesJson in schema + prisma.ts + APIs, and mounted CustomFieldsInputs (entityType="supplier") in /suppliers.
   - Added extractRequestIp(req) in src/lib/audit.ts and captured ip, beforeValue, and afterValue across supplier and product mutations.
 - Verification: Added Test 13 in src/__tests__/smart-erp.test.ts; verified 133/133 Vitest tests, prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
+---
+Task ID: v2.9-dynamic-saas-plans-ai-forecast-pdf-email
+Agent: Antigravity
+Task: Dynamic SaaS Plan Pricing/Trial/Quotas in DB, AI Demand Forecasting (30/60/90d), Branded Invoice PDF & Honest Optional Email Dispatch
+
+Work Log:
+- Dynamic SaaS Plan Pricing, Trial Days & Quotas (Master Prompt §11):
+  - Added SaasPlanConfig model to prisma/schema.prisma and idempotent DDL + delegate in src/lib/prisma.ts.
+  - Created src/lib/saas-plans-server.ts (getEffectivePlanConfig, listEffectivePlans, getEffectivePlanPrice) merging DB overrides over SAAS_PLANS defaults.
+  - Built Super-Admin GET/PATCH /api/admin/plans with AuditLog IP/before/after diff, wired dynamic plans into /api/billing, /api/onboarding (trialDays), src/lib/tenant.ts (quotas), and added a live Plan Pricing & Quotas editor table to /admin.
+- AI Demand Forecasting (Master Prompt §5):
+  - Added demand_forecast intent to src/lib/ai-analyst.ts computing 30/60/90-day demand projections from weighted 30d (65%) + 90d (35%) sales velocity, Days-of-Stock remaining (DOS), stockout risk count, and recommended 30-day replenishment quantities (strictly gated by inventory.view).
+  - Added demand forecast quick prompt chip in /ai-assistant.
+- Branded Server-Side Invoice PDF & Honest Optional Email Dispatch (Master Prompt §4B, §4H, §13):
+  - Created XSS-safe src/lib/invoice-html.ts, GET /api/sales/[id]/pdf (print/PDF-ready RTL/LTR invoice with Timbre Fiscal, amount in words, split payments & IMEI warranty), honest src/lib/mailer.ts (Resend API / SMTP Webhook — returns HTTP 422 { configured: false } when unconfigured and never fakes success), and POST /api/sales/[id]/send-email.
+  - Wired PDF export link and Email dispatch bar into the POS receipt dialog in /sales.
+- Verification: Added Test 14 in src/__tests__/smart-erp.test.ts; verified 134/134 Vitest tests, prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.

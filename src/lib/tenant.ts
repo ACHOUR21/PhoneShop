@@ -11,7 +11,8 @@ import {
   type ErpModuleKey,
 } from "@/lib/business-verticals";
 import { prisma } from "@/lib/prisma";
-import { getPlanDefinition, type SaasPlanDefinition } from "@/lib/saas-plans";
+import { type SaasPlanDefinition } from "@/lib/saas-plans";
+import { getEffectivePlanConfig } from "@/lib/saas-plans-server";
 
 export const DEFAULT_TENANT_ID = "default-tenant";
 const GRACE_PERIOD_DAYS = 7;
@@ -106,7 +107,7 @@ export async function getTenantOverview(tenantId: string): Promise<TenantOvervie
       prisma.tenantModule.findMany({ where: { tenantId: id } }),
     ]);
 
-  const plan = getPlanDefinition(tenant.planCode);
+  const plan = await getEffectivePlanConfig(tenant.planCode);
   const vertical = getBusinessVertical(tenant.businessTypeCode as string | undefined);
   const effectiveModules = resolveEffectiveModules(
     tenant.businessTypeCode as string | undefined,

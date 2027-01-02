@@ -2,7 +2,8 @@ import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requireAuth, requirePermissionApi } from "@/lib/api-helpers";
 import { logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
-import { getPlanPrice, SAAS_PLAN_LIST, toInternalPlanCode, type BillingCycle, type PlanCode } from "@/lib/saas-plans";
+import { toInternalPlanCode, type BillingCycle, type PlanCode } from "@/lib/saas-plans";
+import { getEffectivePlanPrice, listEffectivePlans } from "@/lib/saas-plans-server";
 import { getTenantOverview } from "@/lib/tenant";
 import { generateTicketNumber } from "@/lib/utils";
 
@@ -13,7 +14,7 @@ export async function GET() {
   const overview = await getTenantOverview(auth.tenantId);
   if (!overview) return fail("Tenant not found", 404);
 
-  const [invoices, branches] = await Promise.all([
+  const [invoices, branches, plans] = await Promise.all([
     prisma.subscriptionInvoice.findMany({
       where: { tenantId: auth.tenantId },
       orderBy: { createdAt: "desc" },
@@ -23,11 +24,12 @@ export async function GET() {
       where: { tenantId: auth.tenantId },
       orderBy: [{ isDefault: "desc" }, { name: "asc" }],
     }),
+    listEffectivePlans(),
   ]);
 
   return ok({
     ...overview,
-    plans: SAAS_PLAN_LIST,
+    plans,
     invoices,
     branches,
     paymentGateways: {
@@ -62,7 +64,7 @@ export async function POST(req: NextRequest) {
       return fail("يرجى إدخال رقم وصل التحويل (BaridiMob / CCP)", 422);
     }
 
-    const amount = getPlanPrice(planCode, billingCycle);
+    const amount = await getEffectivePlanPrice(planCode, billingCycle);
     const invoiceNumber = generateTicketNumber("SUB");
     const now = new Date();
     const periodDays = billingCycle === "YEARLY" ? 365 : 30;

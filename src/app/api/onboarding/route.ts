@@ -6,8 +6,7 @@ import { BUSINESS_TYPE_CODES, getBusinessVertical, type BusinessTypeCode } from 
 import { prisma } from "@/lib/prisma";
 import { checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 import { slugifyTenantName, toInternalPlanCode } from "@/lib/saas-plans";
-
-const TRIAL_DAYS = 14;
+import { getEffectivePlanConfig } from "@/lib/saas-plans-server";
 
 // Public self-serve SaaS onboarding: creates isolated Tenant + Branch + Warehouse + CashRegister + Owner atomically
 export async function POST(req: NextRequest) {
@@ -52,7 +51,8 @@ export async function POST(req: NextRequest) {
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    const trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 3600 * 1000);
+    const planCfg = await getEffectivePlanConfig(planCode);
+    const trialEndsAt = new Date(Date.now() + planCfg.trialDays * 24 * 3600 * 1000);
     const branchName = city ? `${shopName} — ${city}` : "الفرع الرئيسي";
 
     const result = await prisma.$transaction(async (tx) => {

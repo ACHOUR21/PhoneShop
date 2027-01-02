@@ -945,3 +945,15 @@ model CustomerInteraction {
   @@index([tenantId])
   @@index([customerId])
 }
+
+model SaasPlanConfig {
+  id                String   @id @default(cuid())
+  code              String   @unique // STARTER | PRO | BUSINESS
+  monthlyPriceDzd   Float    @default(0)
+  yearlyPriceDzd    Float    @default(0)
+  trialDays         Int      @default(14)
+  maxBranches       Int?
+  maxUsers          Int?
+  maxMonthlyRepairs Int?
+  updatedAt         DateTime @updatedAt
+}
