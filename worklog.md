@@ -375,3 +375,20 @@ Work Log:
   - Created XSS-safe src/lib/invoice-html.ts, GET /api/sales/[id]/pdf (print/PDF-ready RTL/LTR invoice with Timbre Fiscal, amount in words, split payments & IMEI warranty), honest src/lib/mailer.ts (Resend API / SMTP Webhook — returns HTTP 422 { configured: false } when unconfigured and never fakes success), and POST /api/sales/[id]/send-email.
   - Wired PDF export link and Email dispatch bar into the POS receipt dialog in /sales.
 - Verification: Added Test 14 in src/__tests__/smart-erp.test.ts; verified 134/134 Vitest tests, prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
+---
+Task ID: v3.0-production-scale-docker-pg-redis-backup-e2e
+Agent: Antigravity
+Task: Production Scale Stack (PostgreSQL 16 + Redis 7 + Docker Compose + Encrypted Backup/Restore Scripts + Live E2E Smoke Suite + DEPLOYMENT.md)
+
+Work Log:
+- PostgreSQL Production Schema & Docker Stack (Master Prompt §8 & §10):
+  - Created prisma/schema.postgresql.prisma mirroring all 48+ models with provider="postgresql" and verified with prisma validate.
+  - Created docker-compose.prod.yml provisioning Next.js standalone app, PostgreSQL 16, Redis 7, and an automated daily AES-256-CBC encrypted backup sidecar with healthchecks.
+  - Created executable scripts/backup-db.sh and scripts/restore-db.sh supporting both PostgreSQL (pg_dump/psql) and SQLite with PBKDF2 AES-256-CBC encryption, SHA-256 checksum verification, pre-restore snapshot, and retention pruning.
+- Zero-Dependency Redis Adapter & Distributed Rate Limiting:
+  - Created src/lib/redis.ts (native Node.js RESP TCP/TLS client with seamless in-memory TTL fallback when REDIS_URL is unset or unreachable).
+  - Upgraded src/lib/rate-limit.ts with checkRateLimitDistributed() and updated GET /api/health to report cache backend ("redis" | "memory") and version "3.0.0".
+- Live E2E Smoke Suite & Ops Runbook:
+  - Built scripts/e2e-smoke.mjs (wired to npm run test:e2e) verifying /api/health, public SSR pages, NextAuth credentials login, 10 authenticated ERP module pages, 7 core APIs, genuine .xlsx PKZIP export, ERP backup parity, and AI demand forecasting against the live server.
+  - Created DEPLOYMENT.md documenting environment variables, Docker Compose production launch, standalone SQLite deployment, encrypted backup/restore runbook, and scheduled cron setup.
+- Verification: Added Test 15 in src/__tests__/smart-erp.test.ts; verified both SQLite & PostgreSQL Prisma schemas, tsc --noEmit, eslint, 135/135 Vitest tests, clean next build, and live E2E smoke suite against standalone production server.

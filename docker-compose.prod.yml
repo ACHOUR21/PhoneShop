@@ -1,0 +1,96 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-phoneshop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme_strong_password}
+      POSTGRES_DB: ${POSTGRES_DB:-phoneshop_erp}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-phoneshop} -d ${POSTGRES_DB:-phoneshop_erp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      DATABASE_URL: ${DATABASE_URL:-postgresql://phoneshop:changeme_strong_password@postgres:5432/phoneshop_erp?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?NEXTAUTH_SECRET is required in production}
+      CRON_SECRET: ${CRON_SECRET:-}
+      CHARGILY_API_KEY: ${CHARGILY_API_KEY:-}
+      CHARGILY_SECRET_KEY: ${CHARGILY_SECRET_KEY:-}
+      CHARGILY_MODE: ${CHARGILY_MODE:-test}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_WEBHOOK_URL: ${SMTP_WEBHOOK_URL:-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@phoneshop.dz}
+      SAAS_CCP_ACCOUNT: ${SAAS_CCP_ACCOUNT:-}
+      SAAS_BARIDIMOB_RIP: ${SAAS_BARIDIMOB_RIP:-}
+    volumes:
+      - app_uploads:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://phoneshop:changeme_strong_password@postgres:5432/phoneshop_erp}
+      BACKUP_DIR: /backups
+      BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:-}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./scripts:/scripts:ro
+      - pg_backups:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        apk add --no-cache openssl >/dev/null 2>&1 || true
+        while true; do
+          sh /scripts/backup-db.sh || echo "[backup] run failed at $$(date -u)"
+          sleep "$${BACKUP_INTERVAL_SECONDS:-86400}"
+        done
+
+volumes:
+  pg_data:
+  redis_data:
+  app_uploads:
+  pg_backups:

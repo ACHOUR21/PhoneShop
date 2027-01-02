@@ -1,5 +1,6 @@
 import { fail, ok } from "@/lib/api-helpers";
 import { prisma } from "@/lib/prisma";
+import { getCacheBackend } from "@/lib/redis";
 
 export const dynamic = "force-dynamic";
 
@@ -10,8 +11,9 @@ export async function GET() {
     return ok({
       ok: true,
       db: "ok",
+      cache: getCacheBackend(),
       app: "PhoneShop Pro",
-      version: "0.3.0",
+      version: "3.0.0",
       time: new Date().toISOString(),
     });
   } catch (e) {

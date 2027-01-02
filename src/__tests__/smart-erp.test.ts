@@ -1476,4 +1476,42 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
     );
     expect(crossPdf.status).toBe(404);
   });
+
+  it("15. Wave 3.0: Redis Cache Adapter Fallback, Distributed Rate Limiting & Health Check Diagnostics", async () => {
+    delete process.env.REDIS_URL;
+    const { cacheDel, cacheGet, cacheIncrWithTtl, cacheSet, clearMemoryCache, getCacheBackend } = await import(
+      "@/lib/redis"
+    );
+    const { checkRateLimitDistributed } = await import("@/lib/rate-limit");
+    const { GET: healthGET } = await import("@/app/api/health/route");
+
+    clearMemoryCache();
+    expect(getCacheBackend()).toBe("memory");
+
+    await cacheSet("erp:test:key", "ok-value", 60);
+    expect(await cacheGet("erp:test:key")).toBe("ok-value");
+    await cacheDel("erp:test:key");
+    expect(await cacheGet("erp:test:key")).toBeNull();
+
+    const c1 = await cacheIncrWithTtl("erp:test:counter", 30);
+    const c2 = await cacheIncrWithTtl("erp:test:counter", 30);
+    expect(c1.count).toBe(1);
+    expect(c2.count).toBe(2);
+
+    const rl1 = await checkRateLimitDistributed("smoke-ip", 2, 60_000);
+    const rl2 = await checkRateLimitDistributed("smoke-ip", 2, 60_000);
+    const rl3 = await checkRateLimitDistributed("smoke-ip", 2, 60_000);
+    expect(rl1.allowed).toBe(true);
+    expect(rl2.allowed).toBe(true);
+    expect(rl3.allowed).toBe(false);
+    expect(rl3.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+
+    const healthRes = await healthGET();
+    expect(healthRes.status).toBe(200);
+    const healthJson = await healthRes.json();
+    expect(healthJson.ok).toBe(true);
+    expect(healthJson.db).toBe("ok");
+    expect(healthJson.cache).toBe("memory");
+    expect(healthJson.version).toBe("3.0.0");
+  });
 });

@@ -1,6 +1,8 @@
+import { cacheIncrWithTtl } from "@/lib/redis";
+
 // ============================================================
-// PhoneShop Pro - In-memory sliding-window rate limiter
-// Protects auth and public tracking endpoints from brute force.
+// PhoneShop Pro - Sliding-window rate limiter (sync in-memory +
+// async Redis-backed distributed limiter with automatic fallback)
 // ============================================================
 
 interface Bucket {
@@ -41,6 +43,18 @@ export function checkRateLimit(key: string, limit: number, windowMs: number): Ra
 
   existing.count += 1;
   return { allowed: true, remaining: Math.max(0, limit - existing.count), retryAfterSeconds: 0 };
+}
+
+export async function checkRateLimitDistributed(
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<RateLimitResult> {
+  const { count, ttlSeconds } = await cacheIncrWithTtl(`rl:${key}`, Math.ceil(windowMs / 1000));
+  if (count > limit) {
+    return { allowed: false, remaining: 0, retryAfterSeconds: ttlSeconds };
+  }
+  return { allowed: true, remaining: Math.max(0, limit - count), retryAfterSeconds: 0 };
 }
 
 export function clearRateLimits(): void {
