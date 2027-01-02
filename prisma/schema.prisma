@@ -233,6 +233,7 @@ model Repair {
   childRepairs      Repair[]  @relation("RepairHierarchy")
   isWarrantyRepair  Boolean   @default(false)
   notes             String?
+  customValuesJson  String?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -478,7 +479,8 @@ model Sale {
   discount        Float      @default(0)
   tax             Float      @default(0)
   total           Float      @default(0)
-  paymentMethod   String     @default("cash") // cash | card | transfer
+  paymentMethod   String     @default("cash") // cash | card | transfer | split
+  paymentsJson    String?    // JSON array of split payment legs [{method, amount, reference}]
   amountPaid      Float      @default(0)
   status          String     @default("COMPLETED") // COMPLETED | PENDING | CANCELLED | REFUNDED
   refundReason    String?
@@ -509,16 +511,17 @@ model SaleItem {
 }
 
 model Supplier {
-  id        String   @id @default(cuid())
-  name      String
-  phone     String?
-  email     String?
-  address   String?
-  city      String?
-  notes     String?
-  rating    Int      @default(5) // 1-5 reliability & quality rating
-  balance   Float    @default(0)
-  createdAt DateTime @default(now())
+  id               String   @id @default(cuid())
+  name             String
+  phone            String?
+  email            String?
+  address          String?
+  city             String?
+  notes            String?
+  rating           Int      @default(5) // 1-5 reliability & quality rating
+  balance          Float    @default(0)
+  customValuesJson String?
+  createdAt        DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   purchaseOrders PurchaseOrder[]

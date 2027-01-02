@@ -3,6 +3,7 @@ import { fail, isAuthResponse, requirePermissionApi } from "@/lib/api-helpers";
 import { csvFilename, EXPORT_MODULES, toCSV, type ExportModule } from "@/lib/csv";
 import { prisma } from "@/lib/prisma";
 import { getUserBranch } from "@/lib/repair-lifecycle";
+import { buildXlsxWorkbook, XLSX_MIME } from "@/lib/xlsx";
 
 function buildDateRange(from: string | null, to: string | null): Record<string, Date> | undefined {
   if (!from && !to) return undefined;
@@ -200,6 +201,30 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ modu
     userBranch,
     auth.tenantId,
   );
+  const format = (searchParams.get("format") ?? "csv").toLowerCase();
+  if (format === "xlsx" || format === "excel") {
+    const summaryRows = [
+      {
+        module,
+        exportedAt: new Date().toISOString(),
+        rowCount: rows.length,
+        from: searchParams.get("from") ?? "",
+        to: searchParams.get("to") ?? "",
+      },
+    ];
+    const buf = buildXlsxWorkbook([
+      { name: module, rows, rtl: true },
+      { name: "Summary", rows: summaryRows, rtl: true },
+    ]);
+    const date = new Date().toISOString().slice(0, 10);
+    return new Response(new Uint8Array(buf), {
+      headers: {
+        "Content-Type": XLSX_MIME,
+        "Content-Disposition": `attachment; filename="phoneshop-${module}-${date}.xlsx"`,
+      },
+    });
+  }
+
   const csv = toCSV(rows);
   return new Response(csv, {
     headers: {

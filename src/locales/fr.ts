@@ -200,6 +200,7 @@ const fr: Record<string, string> = {
   "payment.cash": "Espèces",
   "payment.card": "Carte",
   "payment.transfer": "Virement",
+  "payment.split": "Paiement fractionné",
   "sale.COMPLETED": "Terminée",
   "sale.PENDING": "En attente",
   "sale.CANCELLED": "Annulée",

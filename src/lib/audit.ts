@@ -18,6 +18,14 @@ export interface AuditEntry {
   ip?: string | null;
 }
 
+export function extractRequestIp(req?: { headers?: { get(name: string): string | null } } | null): string | null {
+  if (!req?.headers) return null;
+  const xff = req.headers.get("x-forwarded-for");
+  if (xff) return xff.split(",")[0]?.trim().slice(0, 64) || null;
+  const realIp = req.headers.get("x-real-ip");
+  return realIp ? realIp.trim().slice(0, 64) : null;
+}
+
 function serializeAuditVal(val: unknown): string | null {
   if (val == null) return null;
   return typeof val === "string" ? val : JSON.stringify(val);

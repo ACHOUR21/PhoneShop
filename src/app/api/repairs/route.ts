@@ -204,6 +204,10 @@ export async function POST(req: NextRequest) {
           requiresApproval: data.requiresApproval ?? true,
           dueDate: data.dueDate ? new Date(data.dueDate) : null,
           notes: data.notes || null,
+          customValuesJson:
+            typeof body.customValuesJson === "string" && body.customValuesJson.trim()
+              ? body.customValuesJson.trim()
+              : null,
           history: {
             create: {
               toStatus: data.status,

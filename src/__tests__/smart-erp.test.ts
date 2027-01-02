@@ -67,6 +67,7 @@ let customerInteractionsGET: typeof import("@/app/api/customers/[id]/interaction
 let customerInteractionsPOST: typeof import("@/app/api/customers/[id]/interactions/route").POST;
 let salePATCH: typeof import("@/app/api/sales/[id]/route").PATCH;
 let warehouseTransferPOST: typeof import("@/app/api/warehouses/transfer/route").POST;
+let exportModuleGET: typeof import("@/app/api/export/[module]/route").GET;
 
 function jsonReq(url: string, method: string, body?: unknown) {
   return new NextRequest(url, {
@@ -142,6 +143,7 @@ beforeAll(async () => {
   customerInteractionsPOST = ciRoute.POST;
   salePATCH = (await import("@/app/api/sales/[id]/route")).PATCH;
   warehouseTransferPOST = (await import("@/app/api/warehouses/transfer/route")).POST;
+  exportModuleGET = (await import("@/app/api/export/[module]/route")).GET;
 });
 
 afterAll(async () => {
@@ -1292,5 +1294,80 @@ describe("Smart ERP Multi-Business Platform — Phases 1-6 End-to-End Verificati
       }),
     );
     expect(crossTrf.status).toBe(404);
+  });
+
+  it("13. Wave 2.8: POS Split Payments (Cash-Only Treasury Sync), Genuine .xlsx Excel Export, Supplier Custom Fields & Audit IP/Diff", async () => {
+    mockSession.current = {
+      user: { id: groceryOwnerId, email: "karim@freshmart.dz", role: "OWNER", name: "Karim", tenantId: groceryTenantId },
+    };
+
+    // 1. Split Payment Sale: Total 3,000 DZD paid 1,200 cash + 1,800 card -> POS CashRegister MUST increase by ONLY +1,200!
+    const liqStart = (await (await treasuryGET()).json()).summary.totalLiquidity;
+    const splitRes = await salesPOST(
+      jsonReq("http://localhost/api/sales", "POST", {
+        customerId: groceryCustomerId,
+        items: [{ name: "طلبية مقسمة الدفع", quantity: 1, unitPrice: 3000 }],
+        paymentMethod: "cash",
+        payments: [
+          { method: "cash", amount: 1200 },
+          { method: "card", amount: 1800, reference: "CIB-7744" },
+        ],
+      }),
+    );
+    expect(splitRes.status).toBe(201);
+    const splitJson = await splitRes.json();
+    expect(splitJson.sale.paymentMethod).toBe("split");
+    expect(splitJson.sale.amountPaid).toBe(3000);
+    expect(splitJson.sale.status).toBe("COMPLETED");
+    expect(splitJson.sale.paymentsJson).toContain("CIB-7744");
+
+    const liqAfterSplit = (await (await treasuryGET()).json()).summary.totalLiquidity;
+    expect(liqAfterSplit).toBe(liqStart + 1200);
+
+    // 2. Genuine Excel (.xlsx) Export returns valid OOXML PKZIP signature (50 4B 03 04)
+    const xlsxRes = await exportModuleGET(
+      new NextRequest("http://localhost/api/export/sales?format=xlsx"),
+      { params: Promise.resolve({ module: "sales" }) },
+    );
+    expect(xlsxRes.status).toBe(200);
+    expect(xlsxRes.headers.get("content-type")).toContain("spreadsheetml.sheet");
+    const xlsxBytes = new Uint8Array(await xlsxRes.arrayBuffer());
+    expect(xlsxBytes[0]).toBe(0x50); // 'P'
+    expect(xlsxBytes[1]).toBe(0x4b); // 'K'
+    expect(xlsxBytes[2]).toBe(0x03);
+    expect(xlsxBytes[3]).toBe(0x04);
+    expect(xlsxBytes.length).toBeGreaterThan(500);
+
+    // 3. Supplier customValuesJson + AuditLog IP & beforeValue/afterValue capture
+    const supReq = new NextRequest("http://localhost/api/suppliers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "41.107.22.15" },
+      body: JSON.stringify({
+        name: "مورد التغليف الحديث",
+        rating: 4,
+        customValuesJson: JSON.stringify({ rc_number: "RC-16-9981" }),
+      }),
+    });
+    const supRes = await suppliersPOST(supReq);
+    expect(supRes.status).toBe(201);
+    const supData = (await supRes.json()).supplier;
+    expect(supData.customValuesJson).toContain("RC-16-9981");
+
+    const patchSupReq = new NextRequest(`http://localhost/api/suppliers/${supData.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", "x-forwarded-for": "41.107.22.15" },
+      body: JSON.stringify({ rating: 5 }),
+    });
+    const patchSupRes = await supplierPATCH(patchSupReq, { params: Promise.resolve({ id: supData.id }) });
+    expect(patchSupRes.status).toBe(200);
+
+    const auditEntry = await prisma.auditLog.findFirst({
+      where: { tenantId: groceryTenantId, entity: "supplier", entityId: supData.id, action: "supplier.updated" },
+      orderBy: { createdAt: "desc" },
+    });
+    expect(auditEntry).toBeTruthy();
+    expect(auditEntry?.ip).toBe("41.107.22.15");
+    expect(auditEntry?.beforeValue).toContain("4");
+    expect(auditEntry?.afterValue).toContain("5");
   });
 });

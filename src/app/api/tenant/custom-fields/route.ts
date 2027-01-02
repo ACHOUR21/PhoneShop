@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { assertTenantOwnership } from "@/lib/tenant";
 
 const customFieldSchema = z.object({
-  entityType: z.enum(["product", "customer", "sale", "repair"]),
+  entityType: z.enum(["product", "customer", "sale", "repair", "supplier"]),
   fieldKey: z
     .string()
     .min(2)

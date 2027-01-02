@@ -32,7 +32,7 @@ export function CustomFieldsInputs({
   values,
   onChange,
 }: {
-  entityType: "product" | "customer" | "sale" | "repair";
+  entityType: "product" | "customer" | "sale" | "repair" | "supplier";
   values: Record<string, string>;
   onChange: (next: Record<string, string>) => void;
 }) {

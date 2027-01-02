@@ -113,6 +113,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       "notifiedAt",
       "notifyMethod",
       "notes",
+      "customValuesJson",
     ] as const;
     const data: Record<string, unknown> = {};
     for (const key of allowed) {

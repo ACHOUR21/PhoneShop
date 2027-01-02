@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
+import { extractRequestIp, logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { supplierSchema } from "@/lib/validators";
 
@@ -45,6 +46,11 @@ export async function POST(req: NextRequest) {
     const parsed = supplierSchema.safeParse(body);
     if (!parsed.success) return fail(parsed.error.issues[0]?.message ?? "Invalid input", 422);
 
+    const customValuesJson =
+      typeof body.customValuesJson === "string" && body.customValuesJson.trim()
+        ? body.customValuesJson.trim()
+        : null;
+
     const supplier = await prisma.supplier.create({
       data: {
         tenantId: auth.tenantId,
@@ -55,7 +61,17 @@ export async function POST(req: NextRequest) {
         city: parsed.data.city || null,
         rating: parsed.data.rating ?? 5,
         notes: parsed.data.notes || null,
+        customValuesJson,
       },
+    });
+    await logAudit({
+      userId: auth.userId,
+      tenantId: auth.tenantId,
+      action: "supplier.created",
+      entity: "supplier",
+      entityId: supplier.id,
+      afterValue: { name: supplier.name, rating: supplier.rating },
+      ip: extractRequestIp(req),
     });
     return ok({ supplier }, 201);
   } catch (e) {

@@ -557,6 +557,9 @@ function migrate(db: DatabaseSync) {
   ensureColumn(db, "Customer", "segment", "TEXT NOT NULL DEFAULT 'REGULAR'");
   ensureColumn(db, "Customer", "customValuesJson", "TEXT");
   ensureColumn(db, "Supplier", "rating", "INTEGER NOT NULL DEFAULT 5");
+  ensureColumn(db, "Supplier", "customValuesJson", "TEXT");
+  ensureColumn(db, "Repair", "customValuesJson", "TEXT");
+  ensureColumn(db, "Sale", "paymentsJson", "TEXT");
 
   // Ensure default tenant, default branch, default warehouse & default cash register exist
   const nowIso = new Date().toISOString();

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { fail, isAuthResponse, ok, requirePermissionApi } from "@/lib/api-helpers";
-import { logAudit } from "@/lib/audit";
+import { extractRequestIp, logAudit } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { assertTenantOwnership } from "@/lib/tenant";
 
@@ -58,8 +58,12 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       "customValuesJson",
     ] as const;
     const data: Record<string, unknown> = {};
+    const before: Record<string, unknown> = {};
     for (const key of allowed) {
-      if (body[key] !== undefined) data[key] = body[key];
+      if (body[key] !== undefined) {
+        before[key] = (existing as Record<string, unknown>)[key] ?? null;
+        data[key] = body[key];
+      }
     }
 
     const product = await prisma.$transaction(async (tx) => {
@@ -87,7 +91,10 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       action: "product.updated",
       entity: "product",
       entityId: id,
+      beforeValue: before,
+      afterValue: data,
       details: data,
+      ip: extractRequestIp(req),
     });
 
     return ok({ product });

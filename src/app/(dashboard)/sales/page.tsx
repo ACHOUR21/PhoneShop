@@ -116,6 +116,9 @@ export default function SalesPage() {
   const [taxRateOverride, setTaxRateOverride] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [amountPaid, setAmountPaid] = useState("");
+  const [splitPayment, setSplitPayment] = useState(false);
+  const [splitSecondMethod, setSplitSecondMethod] = useState("card");
+  const [splitSecondAmount, setSplitSecondAmount] = useState("");
   const [installmentsCount, setInstallmentsCount] = useState("1");
   const [saleType, setSaleType] = useState<"RETAIL" | "WHOLESALE">("RETAIL");
   const [orderMode, setOrderMode] = useState<"COUNTER" | "DINE_IN" | "TAKEAWAY" | "DELIVERY">("COUNTER");
@@ -189,7 +192,9 @@ export default function SalesPage() {
   const discountNum = Number(discount) || 0;
   const taxNum = Math.round(Math.max(0, subtotal - discountNum) * ((Number(taxRate) || 0) / 100));
   const total = Math.max(0, subtotal - discountNum + taxNum);
-  const paid = amountPaid === "" ? total : Number(amountPaid) || 0;
+  const firstLegPaid = amountPaid === "" ? (splitPayment ? Math.max(0, total - (Number(splitSecondAmount) || 0)) : total) : Number(amountPaid) || 0;
+  const secondLegPaid = splitPayment ? Math.max(0, Number(splitSecondAmount) || 0) : 0;
+  const paid = splitPayment ? firstLegPaid + secondLegPaid : firstLegPaid;
   const change = Math.max(0, paid - total);
   const remainingDue = Math.max(0, total - paid);
 
@@ -393,6 +398,13 @@ export default function SalesPage() {
       toast.error(t("sales.cartEmpty"));
       return;
     }
+    const splitPaymentsPayload = splitPayment
+      ? [
+          ...(firstLegPaid > 0 ? [{ method: paymentMethod, amount: firstLegPaid }] : []),
+          ...(secondLegPaid > 0 ? [{ method: splitSecondMethod, amount: secondLegPaid }] : []),
+        ]
+      : undefined;
+
     const res = await fetch("/api/sales", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -409,6 +421,7 @@ export default function SalesPage() {
         discount: discountNum,
         tax: taxNum,
         paymentMethod,
+        payments: splitPaymentsPayload && splitPaymentsPayload.length > 0 ? splitPaymentsPayload : undefined,
         amountPaid: paid,
         installmentsCount: Number(installmentsCount) > 1 ? Number(installmentsCount) : undefined,
         saleType,
@@ -425,6 +438,8 @@ export default function SalesPage() {
     setCart([]);
     setDiscount("0");
     setAmountPaid("");
+    setSplitPayment(false);
+    setSplitSecondAmount("");
     setInstallmentsCount("1");
     setTableNumber("");
     setCustomerId("");
@@ -806,8 +821,20 @@ export default function SalesPage() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <Label>{t("sales.amountPaid")}</Label>
-                  <Input type="number" min="0" placeholder={String(total)} value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} />
+                  <div className="flex items-center justify-between">
+                    <Label>{t("sales.amountPaid")}</Label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSplitPayment((v) => !v);
+                        setSplitSecondAmount("");
+                      }}
+                      className={`text-[11px] font-semibold transition-colors ${splitPayment ? "text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                    >
+                      {splitPayment ? `✓ ${t("payment.split")}` : `+ ${t("payment.split")}`}
+                    </button>
+                  </div>
+                  <Input type="number" min="0" placeholder={String(splitPayment ? firstLegPaid : total)} value={amountPaid} onChange={(e) => setAmountPaid(e.target.value)} />
                 </div>
                 <div className="space-y-1">
                   <Label>{t("erp.installments")}</Label>
@@ -821,6 +848,29 @@ export default function SalesPage() {
                   </Select>
                 </div>
               </div>
+
+              {splitPayment && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-primary/25 bg-primary/5 p-2.5">
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("sales.paymentMethod")} #2</Label>
+                    <Select value={splitSecondMethod} onChange={(e) => setSplitSecondMethod(e.target.value)}>
+                      {PAYMENT_METHODS.map((m) => (
+                        <option key={m} value={m}>{t(`payment.${m}`)}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("common.amount")} #2</Label>
+                    <Input
+                      type="number"
+                      min="0"
+                      placeholder="0"
+                      value={splitSecondAmount}
+                      onChange={(e) => setSplitSecondAmount(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-1 rounded-lg bg-muted/50 p-3 text-sm">
                 <div className="flex justify-between"><span>{t("common.subtotal")}</span><span>{formatCurrency(subtotal)}</span></div>

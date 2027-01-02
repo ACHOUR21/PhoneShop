@@ -200,6 +200,7 @@ const ar: Record<string, string> = {
   "payment.cash": "نقداً",
   "payment.card": "بطاقة",
   "payment.transfer": "تحويل",
+  "payment.split": "دفع مقسّم (متعدد الطرق)",
   "sale.COMPLETED": "مكتملة",
   "sale.PENDING": "معلقة",
   "sale.CANCELLED": "ملغاة",

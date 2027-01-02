@@ -72,7 +72,30 @@ export async function POST(req: NextRequest) {
 
     const { customerId, items, discount, tax, paymentMethod, amountPaid, notes } = parsed.data;
     const { subtotal, total } = calculateSaleTotals(items, discount, tax);
-    const actualPaid = body.amountPaid === undefined || body.amountPaid === "" ? total : amountPaid;
+
+    // Optional Split Payment legs: [{ method, amount, reference? }]
+    const rawPayments = Array.isArray(body.payments) ? body.payments : [];
+    const normalizedPayments: { method: string; amount: number; reference?: string }[] = rawPayments
+      .map((p: { method?: string; amount?: unknown; reference?: string }) => ({
+        method: String(p?.method || "cash").trim().toLowerCase(),
+        amount: Math.round((Number(p?.amount) || 0) * 100) / 100,
+        ...(p?.reference ? { reference: String(p.reference).trim().slice(0, 80) } : {}),
+      }))
+      .filter((p: { amount: number }) => p.amount > 0);
+
+    const hasSplitPayments = normalizedPayments.length > 0;
+    const distinctMethods = new Set(normalizedPayments.map((p) => p.method));
+    const effectivePaymentMethod = hasSplitPayments
+      ? distinctMethods.size > 1
+        ? "split"
+        : normalizedPayments[0].method
+      : paymentMethod;
+    const splitSum = normalizedPayments.reduce((s, p) => s + p.amount, 0);
+    const actualPaid = hasSplitPayments
+      ? splitSum
+      : body.amountPaid === undefined || body.amountPaid === ""
+        ? total
+        : amountPaid;
     const saleStatus = actualPaid < total ? "PENDING" : "COMPLETED";
 
     const tenant = await prisma.tenant.findUnique({ where: { id: auth.tenantId } });
@@ -140,7 +163,8 @@ export async function POST(req: NextRequest) {
           discount,
           tax,
           total,
-          paymentMethod,
+          paymentMethod: effectivePaymentMethod,
+          paymentsJson: hasSplitPayments ? JSON.stringify(normalizedPayments) : null,
           amountPaid: actualPaid,
           status: saleStatus,
           cashierId: auth.userId,
@@ -233,18 +257,27 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      await recordCashLedgerMovement(tx, {
-        tenantId: auth.tenantId,
-        branchName: branch,
-        type: "SALE",
-        direction: "IN",
-        amount: Math.min(actualPaid, total),
-        paymentMethod,
-        reference: invoiceNumber,
-        notes: notes || `POS Sale ${invoiceNumber}`,
-        userId: auth.userId,
-        shiftId: openShift?.id ?? null,
-      });
+      // Sync ONLY physical cash portion into POS CashRegister
+      const cashAmount = hasSplitPayments
+        ? normalizedPayments.filter((p) => p.method === "cash").reduce((s, p) => s + p.amount, 0)
+        : effectivePaymentMethod === "cash"
+          ? Math.min(actualPaid, total)
+          : 0;
+
+      if (cashAmount > 0) {
+        await recordCashLedgerMovement(tx, {
+          tenantId: auth.tenantId,
+          branchName: branch,
+          type: "SALE",
+          direction: "IN",
+          amount: Math.min(cashAmount, total),
+          paymentMethod: "cash",
+          reference: invoiceNumber,
+          notes: notes || (hasSplitPayments ? `POS Split Sale (cash leg) ${invoiceNumber}` : `POS Sale ${invoiceNumber}`),
+          userId: auth.userId,
+          shiftId: openShift?.id ?? null,
+        });
+      }
 
       return created;
     });

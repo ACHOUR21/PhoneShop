@@ -341,3 +341,20 @@ Work Log:
   - Added overdueInstallmentsCount, overdueInstallmentsAmount, overdueInstallments (strictly gated behind debts.view), and openSalesQuotesCount/Total to GET /api/dashboard/stats.
   - Rendered actionable Overdue Installments alert card in src/app/(dashboard)/dashboard/page.tsx.
 - Verification: Expanded src/__tests__/smart-erp.test.ts (Test 12); verified 132/132 Vitest tests (11/11 files), prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.
+---
+Task ID: v2.8-split-payments-real-xlsx-custom-fields-audit-diff
+Agent: Antigravity
+Task: POS Multi-Method Split Payments, Genuine Multi-Sheet Excel (.xlsx) Export, Supplier & Repair Custom Fields & Full AuditLog IP/Diff Capture
+
+Work Log:
+- POS Split Payments (Master Prompt §4B):
+  - Added Sale.paymentsJson to prisma/schema.prisma and idempotent ensureColumn in src/lib/prisma.ts plus payment.split across ar.ts/fr.ts/en.ts.
+  - Upgraded POST /api/sales to accept multi-leg payments ([{ method, amount, reference }]), store paymentsJson & paymentMethod="split", and sync ONLY physical cash legs into the POS CashRegister.
+  - Wired interactive Split Payment toggle & second payment leg inputs into /sales POS checkout.
+- Genuine Multi-Sheet Excel (.xlsx) Export (Master Prompt §4I):
+  - Created zero-dependency OOXML generator src/lib/xlsx.ts (styled headers, numeric typing, RTL worksheet views, formula-injection sanitization, RFC PKZIP framing).
+  - Upgraded /api/export/[module] to return genuine multi-sheet .xlsx workbooks (?format=xlsx) and added Excel (.xlsx) buttons alongside CSV on every export card in /reports.
+- Dynamic Custom Fields on Suppliers & Repairs + Full AuditLog IP/Diff (Master Prompt §3 & §10):
+  - Added Supplier.customValuesJson & Repair.customValuesJson in schema + prisma.ts + APIs, and mounted CustomFieldsInputs (entityType="supplier") in /suppliers.
+  - Added extractRequestIp(req) in src/lib/audit.ts and captured ip, beforeValue, and afterValue across supplier and product mutations.
+- Verification: Added Test 13 in src/__tests__/smart-erp.test.ts; verified 133/133 Vitest tests, prisma validate, tsc --noEmit, eslint (0 errors/warnings), and clean next build.

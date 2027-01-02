@@ -87,10 +87,11 @@ export default function ReportsPage() {
     }
   }
 
-  async function download(module: string) {
-    setLoadingModule(module);
+  async function download(module: string, format: "csv" | "xlsx" = "csv") {
+    const key = `${module}:${format}`;
+    setLoadingModule(key);
     try {
-      const params = new URLSearchParams({ from, to });
+      const params = new URLSearchParams({ from, to, format });
       const res = await fetch(`/api/export/${module}?${params}`);
       if (!res.ok) {
         toast.error(t("common.error"));
@@ -100,7 +101,7 @@ export default function ReportsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `phoneshop-${module}-${from}_${to}.csv`;
+      a.download = `phoneshop-${module}-${from}_${to}.${format}`;
       a.click();
       URL.revokeObjectURL(url);
       toast.success(t("common.success"));
@@ -633,15 +634,25 @@ export default function ReportsPage() {
                   </span>
                   <CardTitle className="text-base">{t(m.titleKey)}</CardTitle>
                 </CardHeader>
-                <CardContent>
+                <CardContent className="grid grid-cols-2 gap-2">
                   <Button
                     variant="outline"
+                    size="sm"
                     className="w-full"
-                    onClick={() => download(m.key)}
-                    disabled={loadingModule === m.key}
+                    onClick={() => download(m.key, "csv")}
+                    disabled={loadingModule === `${m.key}:csv`}
                   >
-                    <Download className="size-4" />
-                    {loadingModule === m.key ? t("common.loading") : t("reports.download")}
+                    <Download className="size-3.5" />
+                    {loadingModule === `${m.key}:csv` ? t("common.loading") : "CSV"}
+                  </Button>
+                  <Button
+                    size="sm"
+                    className="w-full"
+                    onClick={() => download(m.key, "xlsx")}
+                    disabled={loadingModule === `${m.key}:xlsx`}
+                  >
+                    <FileSpreadsheet className="size-3.5" />
+                    {loadingModule === `${m.key}:xlsx` ? t("common.loading") : "Excel (.xlsx)"}
                   </Button>
                 </CardContent>
               </Card>

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, CreditCard, MessageCircle, Pencil, Plus, Printer, RotateCcw, Search, Star, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CustomFieldsInputs, parseCustomValues } from "@/components/erp/custom-fields-inputs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -26,6 +27,7 @@ interface SupplierRow {
   notes?: string;
   balance?: number;
   rating?: number;
+  customValuesJson?: string | null;
   createdAt: string;
   _count: { purchaseOrders: number };
 }
@@ -62,6 +64,7 @@ export default function SuppliersPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setFormState] = useState(EMPTY);
+  const [customValues, setCustomValues] = useState<Record<string, string>>({});
 
   const [paySupplier, setPaySupplier] = useState<SupplierRow | null>(null);
   const [payForm, setPayForm] = useState({ amount: "", paymentMethod: "cash", reference: "", notes: "" });
@@ -104,6 +107,7 @@ export default function SuppliersPage() {
   function openCreate() {
     setEditingId(null);
     setFormState(EMPTY);
+    setCustomValues({});
     setDialogOpen(true);
   }
 
@@ -118,6 +122,7 @@ export default function SuppliersPage() {
       notes: s.notes ?? "",
       rating: String(Math.min(5, Math.max(1, Number(s.rating ?? 5)))),
     });
+    setCustomValues(parseCustomValues(s.customValuesJson));
     setDialogOpen(true);
   }
 
@@ -139,10 +144,17 @@ export default function SuppliersPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const url = editingId ? `/api/suppliers/${editingId}` : "/api/suppliers";
+    const nonEmptyCustom = Object.fromEntries(
+      Object.entries(customValues).filter(([, v]) => String(v ?? "").trim() !== ""),
+    );
     const res = await fetch(url, {
       method: editingId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...form, rating: Number(form.rating) || 5 }),
+      body: JSON.stringify({
+        ...form,
+        rating: Number(form.rating) || 5,
+        customValuesJson: Object.keys(nonEmptyCustom).length > 0 ? JSON.stringify(nonEmptyCustom) : null,
+      }),
     });
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
@@ -417,6 +429,7 @@ export default function SuppliersPage() {
             <Label>{t("common.notes")}</Label>
             <Textarea value={form.notes} onChange={set("notes")} rows={2} />
           </div>
+          <CustomFieldsInputs entityType="supplier" values={customValues} onChange={setCustomValues} />
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>{t("common.cancel")}</Button>
             <Button type="submit">{editingId ? t("common.save") : t("common.create")}</Button>
